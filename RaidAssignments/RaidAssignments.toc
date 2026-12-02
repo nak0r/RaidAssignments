@@ -1,0 +1,8 @@
+## Interface: 30300
+## Title: RaidAssignments
+## Notes: Raid assignment manager for WotLK 3.3.5a raids.
+## Author: ChatGPT
+## Version: 0.6.4
+## SavedVariables: RaidAssignmentsDB
+
+RaidAssignments.lua
