@@ -135,3 +135,5 @@ Removed the remaining `DialogBorderTemplate` reference from the actual Lua sourc
 - The window title now shows the addon version (read from the `.toc`), for example `RaidAssignments v0.7.0`.
 - Added a "Made for <SoulShatter> on Warmane: Icecrown." footer at the bottom of the window.
 - The **Announce assignments** tooltip now previews the lines that will be sent to chat (the first 15, then "... and N more"), alongside the line count and spam warning.
+- Tabs at the top now sit flush against each other instead of having gaps between them.
+- Narrowed the window from 740 to 690 to remove dead space on the right; the bottom-row buttons are slightly narrower to fit.

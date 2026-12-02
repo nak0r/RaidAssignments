@@ -339,7 +339,7 @@ local function ExpandDefinitions(roster, all)
 end
 
 local frame = CreateFrame("Frame", "RaidAssignmentsFrame", UIParent)
-frame:SetWidth(740)
+frame:SetWidth(690)
 frame:SetHeight(520)
 frame:SetPoint("CENTER")
 frame:SetFrameStrata("DIALOG")
@@ -396,8 +396,8 @@ local rosterText = MakeLabel(frame, "Roster: loading...", 18, -42)
 local refresh = MakeButton(frame, "Refresh roster", 105, 22, function() end)
 refresh:SetPoint("TOPRIGHT", -18, -37)
 -- Test and Debug buttons live in the bottom row (anchored after the Log button).
-local testButton = MakeButton(frame, "Test mode: OFF", 115, 26, function() end)
-local debugButton = MakeButton(frame, "Debug: OFF", 100, 26, function() end)
+local testButton = MakeButton(frame, "Test mode: OFF", 105, 26, function() end)
+local debugButton = MakeButton(frame, "Debug: OFF", 85, 26, function() end)
 
 local tabs = {}
 local currentTab = "ICC"
@@ -993,9 +993,14 @@ for i, name in ipairs(tabNames) do
     local b = CreateFrame("Button", "RaidAssignmentsTab" .. name, frame, "CharacterFrameTabButtonTemplate")
     b:SetID(i)
     b:SetText(tabLabels[name] or name)
-    b:SetWidth(95)
     b:SetHeight(24)
-    b:SetPoint("TOPLEFT", frame, "TOPLEFT", 18 + (i-1)*98, -64)
+    if i == 1 then
+        b:SetPoint("TOPLEFT", frame, "TOPLEFT", 18, -64)
+    else
+        -- Chain to the previous tab; -16 overlaps the template's transparent
+        -- edge padding so the tabs sit flush against each other.
+        b:SetPoint("LEFT", tabs[tabNames[i-1]], "RIGHT", -16, 0)
+    end
     b:SetScript("OnClick", function() SetTab(name) end)
     tabs[name] = b
 end
@@ -1057,7 +1062,7 @@ mainSpec:SetScript("OnEnter", function(self)
 end)
 mainSpec:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
-local announce = MakeButton(frame, "Announce assignments", 160, 26, SendAnnouncements)
+local announce = MakeButton(frame, "Announce assignments", 150, 26, SendAnnouncements)
 announce:SetPoint("BOTTOMLEFT", 18, 18)
 RegisterCooldownButton(announce, "Announce assignments")
 announce:SetScript("OnEnter", function(self)
@@ -1094,7 +1099,7 @@ announce:SetScript("OnEnter", function(self)
     GameTooltip:Show()
 end)
 announce:SetScript("OnLeave", function() GameTooltip:Hide() end)
-local clear = MakeButton(frame, "Clear this tab", 110, 26, function()
+local clear = MakeButton(frame, "Clear this tab", 100, 26, function()
     Log("INFO", "clear tab %s", currentTab)
     if currentTab == "PUG" then
         RaidAssignmentsDB.lootRules = ""
@@ -1127,7 +1132,7 @@ clear:SetScript("OnEnter", function(self)
 end)
 clear:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
-local channelButton = MakeButton(frame, "Send to: /raid", 130, 26, function() end)
+local channelButton = MakeButton(frame, "Send to: /raid", 120, 26, function() end)
 channelButton:SetPoint("LEFT", clear, "RIGHT", 8, 0)
 local function UpdateChannelButton()
     channelButton:SetText(RaidAssignmentsDB.channel == "RW" and "Send to: /rw" or "Send to: /raid")
@@ -1149,7 +1154,7 @@ end)
 channelButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
 local ShowLogWindow -- defined below
-local logButton = MakeButton(frame, "Log", 60, 26, function() ShowLogWindow() end)
+local logButton = MakeButton(frame, "Log", 45, 26, function() ShowLogWindow() end)
 logButton:SetPoint("BOTTOMRIGHT", -18, 18)
 debugButton:SetPoint("RIGHT", logButton, "LEFT", -6, 0)
 testButton:SetPoint("RIGHT", debugButton, "LEFT", -6, 0)
