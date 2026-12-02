@@ -78,3 +78,15 @@ Click **Test mode** in the bottom row or type `/ras test`.
 
 ## Changelog
 See [CHANGELOG.md](CHANGELOG.md) for the version history.
+
+## Screenshots
+
+![RaidAssignments screenshot 1](screenshots/ras1.png)
+
+![RaidAssignments screenshot 2](screenshots/ras2.png)
+
+![RaidAssignments screenshot 3](screenshots/ras3.png)
+
+![RaidAssignments screenshot 4](screenshots/ras4.png)
+
+![RaidAssignments screenshot 5](screenshots/ras5.png)
