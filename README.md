@@ -50,7 +50,7 @@ General raid cooldowns: **Innervate** (with recipient target), **Aura Mastery** 
 - **Announce assignments** posts a `[RaidAssignments]` header followed by one line per assigned item. Unassigned slots, empty sections and players who have left the raid are skipped.
 - Use the **Send to** button (or `/ras channel raid|rw`) to choose `/raid` or `/rw` (raid warning). Parties always use `/party`. The choice is saved.
 - In a raid, posting requires raid leader or assistant. Otherwise, or when solo, the report is printed to your local chat frame and nothing is sent.
-- Spam protection: **Announce assignments** and **Post Loot Rules** share a 5 second cooldown. The announce tooltip shows how many lines will be sent, with a red warning above 10.
+- Spam protection: **Announce assignments** and **Post Loot Rules** share a 5 second cooldown. The announce tooltip shows how many lines will be sent, previews the first 15 of them, and shows a red warning above 10.
 
 ## Test mode
 Click **Test mode** in the bottom row or type `/ras test`.

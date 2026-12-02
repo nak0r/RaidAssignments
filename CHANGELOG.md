@@ -130,3 +130,8 @@ Removed the remaining `DialogBorderTemplate` reference from the actual Lua sourc
 
 ## v0.6.4
 - New **General** tab (after Roster) holding the general raid assignments: Innervate, Aura Mastery and Divine Sacrifice. They moved off the ICC tab; saved picks are kept. The ICC tab now has the Main Tank/Main Assist summary and the Lich King sections.
+
+## v0.7.0
+- The window title now shows the addon version (read from the `.toc`), for example `RaidAssignments v0.7.0`.
+- Added a "Made for <SoulShatter> on Warmane: Icecrown." footer at the bottom of the window.
+- The **Announce assignments** tooltip now previews the lines that will be sent to chat (the first 15, then "... and N more"), alongside the line count and spam warning.

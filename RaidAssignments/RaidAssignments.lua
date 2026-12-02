@@ -381,7 +381,13 @@ borderRight:SetTexture(0.65, 0.55, 0.32, 1)
 
 local title = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
 title:SetPoint("TOP", 0, -16)
-title:SetText("RaidAssignments")
+local addonVersion = GetAddOnMetadata(ADDON, "Version")
+title:SetText("RaidAssignments" .. (addonVersion and (" v" .. addonVersion) or ""))
+
+-- "Made for" footer, centered under the bottom button row
+local footer = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+footer:SetPoint("BOTTOM", frame, "BOTTOM", 0, 6)
+footer:SetText("Made for <SoulShatter> on Warmane: Icecrown.")
 
 local close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
 close:SetPoint("TOPRIGHT", -4, -4)
@@ -1060,8 +1066,24 @@ announce:SetScript("OnEnter", function(self)
     if currentTab == "PUG" then
         GameTooltip:AddLine("Not used on this tab. Use Post Loot Rules instead.", nil, nil, nil, true)
     else
-        local count = #MakeAnnouncement()
+        local preview = MakeAnnouncement()
+        local count = #preview
         GameTooltip:AddLine("Posts this tab's assignments to chat (" .. count .. " line" .. (count == 1 and "" or "s") .. ").", nil, nil, nil, true)
+        if count > 0 then
+            -- Preview exactly what will be sent, one chat line per tooltip line.
+            local PREVIEW_MAX = 15
+            GameTooltip:AddLine(" ")
+            GameTooltip:AddLine("Preview:", 1, 0.82, 0)
+            for i = 1, math.min(count, PREVIEW_MAX) do
+                -- Double any pipes so the tooltip doesn't read them as escape codes.
+                GameTooltip:AddLine((preview[i]:gsub("|", "||")), 0.9, 0.9, 0.9, true)
+            end
+            if count > PREVIEW_MAX then
+                GameTooltip:AddLine("... and " .. (count - PREVIEW_MAX) .. " more", 0.6, 0.6, 0.6)
+            end
+        else
+            GameTooltip:AddLine("Nothing is assigned on this tab yet.", 0.7, 0.7, 0.7, true)
+        end
         if count > LINE_WARNING_THRESHOLD then
             GameTooltip:AddLine(" ")
             GameTooltip:AddLine("WARNING: this will send " .. count .. " lines to chat (more than " .. LINE_WARNING_THRESHOLD .. "). Sending many lines at once can trigger chat spam protection or get you silenced.", 1, 0.2, 0.2, true)
