@@ -120,61 +120,112 @@ local function ApplySolidBlackWindow(targetFrame, strata)
 end
 
 -- Apply a solid opaque black background + gold border to GameTooltip when
--- owned or shown by this addon so ElvUI/skinning never makes tooltips see-through.
+-- owned or shown by this addon, and restore GameTooltip's backdrop when not.
 local addonTooltipActive = false
+local origGameTooltipBackdrop
+
+local function CaptureDefaultTooltipBackdrop(tt)
+    if tt and not origGameTooltipBackdrop and type(tt.GetBackdrop) == "function" then
+        origGameTooltipBackdrop = tt:GetBackdrop()
+    end
+end
+
+local function HideAddonTooltipStyle(tt)
+    tt = tt or GameTooltip
+    if not tt then return end
+    if tt._raSolidBg then
+        tt._raSolidBg:Hide()
+    end
+    if tt._raBorders then
+        for _, tex in ipairs(tt._raBorders) do
+            tex:Hide()
+        end
+    end
+    if origGameTooltipBackdrop and type(tt.SetBackdrop) == "function" and not tt:GetBackdrop() then
+        tt:SetBackdrop(origGameTooltipBackdrop)
+    end
+end
+
 local function ApplySolidTooltipStyle(tt)
     tt = tt or GameTooltip
     if not tt then return end
-    tt:SetBackdrop(nil)
+    CaptureDefaultTooltipBackdrop(tt)
+    if not addonTooltipActive then
+        HideAddonTooltipStyle(tt)
+        return
+    end
+
+    if type(tt.SetBackdrop) == "function" then
+        tt:SetBackdrop(nil)
+    end
+
     if not tt._raSolidBg then
         local bg = tt:CreateTexture(nil, "BACKGROUND")
         bg:SetAllPoints(tt)
         tt._raSolidBg = bg
 
-        local borderColor = { 0.65, 0.55, 0.32, 1 }
+        local r, g, b, a = 0.65, 0.55, 0.32, 1
         local bTop = tt:CreateTexture(nil, "BORDER")
-        bTop:SetPoint("TOPLEFT", 1, -1)
-        bTop:SetPoint("TOPRIGHT", -1, -1)
-        bTop:SetHeight(1.5)
-        bTop:SetTexture(unpack(borderColor))
+        bTop:SetPoint("TOPLEFT", tt, "TOPLEFT", 1, -1)
+        bTop:SetPoint("TOPRIGHT", tt, "TOPRIGHT", -1, -1)
+        bTop:SetHeight(2)
+        bTop:SetTexture(r, g, b, a)
 
         local bBottom = tt:CreateTexture(nil, "BORDER")
-        bBottom:SetPoint("BOTTOMLEFT", 1, 1)
-        bBottom:SetPoint("BOTTOMRIGHT", -1, 1)
-        bBottom:SetHeight(1.5)
-        bBottom:SetTexture(unpack(borderColor))
+        bBottom:SetPoint("BOTTOMLEFT", tt, "BOTTOMLEFT", 1, 1)
+        bBottom:SetPoint("BOTTOMRIGHT", tt, "BOTTOMRIGHT", -1, 1)
+        bBottom:SetHeight(2)
+        bBottom:SetTexture(r, g, b, a)
 
         local bLeft = tt:CreateTexture(nil, "BORDER")
-        bLeft:SetPoint("TOPLEFT", 1, -1)
-        bLeft:SetPoint("BOTTOMLEFT", 1, 1)
-        bLeft:SetWidth(1.5)
-        bLeft:SetTexture(unpack(borderColor))
+        bLeft:SetPoint("TOPLEFT", tt, "TOPLEFT", 1, -1)
+        bLeft:SetPoint("BOTTOMLEFT", tt, "BOTTOMLEFT", 1, 1)
+        bLeft:SetWidth(2)
+        bLeft:SetTexture(r, g, b, a)
 
         local bRight = tt:CreateTexture(nil, "BORDER")
-        bRight:SetPoint("TOPRIGHT", -1, -1)
-        bRight:SetPoint("BOTTOMRIGHT", -1, 1)
-        bRight:SetWidth(1.5)
-        bRight:SetTexture(unpack(borderColor))
+        bRight:SetPoint("TOPRIGHT", tt, "TOPRIGHT", -1, -1)
+        bRight:SetPoint("BOTTOMRIGHT", tt, "BOTTOMRIGHT", -1, 1)
+        bRight:SetWidth(2)
+        bRight:SetTexture(r, g, b, a)
+
+        tt._raBorders = { bTop, bBottom, bLeft, bRight }
     end
+
     tt._raSolidBg:SetDrawLayer("BACKGROUND")
     tt._raSolidBg:SetAllPoints(tt)
     tt._raSolidBg:SetTexture(0, 0, 0, 1)
     tt._raSolidBg:SetVertexColor(0, 0, 0, 1)
     tt._raSolidBg:Show()
+
+    if tt._raBorders then
+        for _, tex in ipairs(tt._raBorders) do
+            tex:SetDrawLayer("BORDER")
+            tex:Show()
+        end
+    end
 end
+
+CaptureDefaultTooltipBackdrop(GameTooltip)
+
+hooksecurefunc(GameTooltip, "SetOwner", function(self)
+    CaptureDefaultTooltipBackdrop(self)
+    if not addonTooltipActive then
+        HideAddonTooltipStyle(self)
+    end
+end)
 
 GameTooltip:HookScript("OnShow", function(self)
     if addonTooltipActive then
         ApplySolidTooltipStyle(self)
+    else
+        HideAddonTooltipStyle(self)
     end
 end)
-GameTooltip:HookScript("OnUpdate", function(self)
-    if addonTooltipActive then
-        ApplySolidTooltipStyle(self)
-    end
-end)
-GameTooltip:HookScript("OnHide", function()
+
+GameTooltip:HookScript("OnHide", function(self)
     addonTooltipActive = false
+    HideAddonTooltipStyle(self)
 end)
 
 local function BeginAddonTooltip(owner, anchor)
@@ -1833,10 +1884,11 @@ toolsHeading:SetText("Other tools")
 local mainSpec = MakeButton(pugPanel, "Main Spec Changes", 150, 24, function() end)
 mainSpec:SetPoint("TOPLEFT", 16, buffY - 38)
 mainSpec:SetScript("OnEnter", function(self)
-    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    ShowAddonTooltip(self, "ANCHOR_RIGHT")
     GameTooltip:SetText("Main Spec Changes", 1, 1, 1)
     GameTooltip:AddLine("This is a mock button and is still being developed.", nil, nil, nil, true)
     GameTooltip:Show()
+    ApplySolidTooltipStyle(GameTooltip)
 end)
 mainSpec:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
@@ -1936,12 +1988,14 @@ clear:SetScript("OnEnter", function(self)
         GameTooltip:SetText("Clear this tab", 1, 1, 1)
         GameTooltip:AddLine("Disabled in read-only mode.", 1, 0.35, 0.35, true)
         GameTooltip:Show()
+        ApplySolidTooltipStyle(GameTooltip)
         return
     end
     ShowAddonTooltip(self, "ANCHOR_TOP")
     GameTooltip:SetText("Clear this tab", 1, 1, 1)
     GameTooltip:AddLine("Tanks assigned automatically with /mt and /ma.", nil, nil, nil, true)
     GameTooltip:Show()
+    ApplySolidTooltipStyle(GameTooltip)
 end)
 clear:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
@@ -1991,6 +2045,7 @@ clearAll:SetScript("OnEnter", function(self)
         GameTooltip:AddLine("Tanks assigned automatically with /mt and /ma.", nil, nil, nil, true)
     end
     GameTooltip:Show()
+    ApplySolidTooltipStyle(GameTooltip)
 end)
 clearAll:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
@@ -2018,6 +2073,7 @@ channelButton:SetScript("OnEnter", function(self)
     GameTooltip:SetText("Announcement channel", 1, 1, 1)
     GameTooltip:AddLine("Click to switch between /raid and /rw (raid warning). Posting to the raid requires raid leader or assistant; otherwise the addon operates in read-only mode. Parties always use /party.", nil, nil, nil, true)
     GameTooltip:Show()
+    ApplySolidTooltipStyle(GameTooltip)
 end)
 channelButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
@@ -2134,6 +2190,7 @@ function ShowOptionsWindow()
             GameTooltip:SetText("Test mode", 1, 1, 1)
             GameTooltip:AddLine("Loads a 25-player mock roster and prints announcements to local chat only.", nil, nil, nil, true)
             GameTooltip:Show()
+            ApplySolidTooltipStyle(GameTooltip)
         end)
         testButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
@@ -2144,6 +2201,7 @@ function ShowOptionsWindow()
             GameTooltip:SetText("Debug logging", 1, 1, 1)
             GameTooltip:AddLine("Records what the addon does (tab changes, selections, announcements, syncs, send failures) in a log you can open with the Log button. Errors are always recorded.", nil, nil, nil, true)
             GameTooltip:Show()
+            ApplySolidTooltipStyle(GameTooltip)
         end)
         debugButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
@@ -2345,6 +2403,7 @@ function ShowPeersWindow()
             GameTooltip:SetText("Ping Peers", 1, 1, 1)
             GameTooltip:AddLine("Query party/raid members for RaidAssignments (" .. PING_COOLDOWN .. "s cooldown).", nil, nil, nil, true)
             GameTooltip:Show()
+            ApplySolidTooltipStyle(GameTooltip)
         end)
         pingBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
         pingButtonRef = pingBtn

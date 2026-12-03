@@ -5,6 +5,7 @@ All notable changes to RaidAssignments (WotLK 3.3.5a).
 ## v0.8.8
 - **Pug Tools - Announce preview:** The announce text (and tooltip preview) now reads the loot rules straight from the **Edit Loot Rules** box, so the preview always shows what is typed there.
 - **Test mode:** The two **Dispel/Hand of Freedom** boxes, **Outside Dispel Main** / **Backup** and the four **Paladin Buffs** dropdowns now each get different players.
+- **Tooltip borders & backdrop:** Scoped solid black + gold border styling strictly to addon tooltips, hid custom tooltip textures on non-addon tooltips (`SetOwner` / `OnShow` / `OnHide`), restored `GameTooltip`'s original backdrop after addon tooltips close, re-applied styling after `GameTooltip:Show()`, and routed the **Main Spec Changes** tooltip through `ShowAddonTooltip`.
 
 ## v0.8.7
 - **Pug Tools - Announce assignments:** Now also announces the loot rules (as `Loot Rules: <text>`, first line after the header) when any are entered, followed by the configured Paladin Buffs. The tooltip preview includes the loot rules line.
