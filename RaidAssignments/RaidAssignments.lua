@@ -120,15 +120,18 @@ local function ApplySolidBlackWindow(targetFrame, strata)
 end
 
 -- Apply a solid opaque black background + gold border to GameTooltip when
--- owned or shown by this addon, and restore GameTooltip's backdrop when not.
+-- owned or shown by this addon, and hide addon tooltip textures on other
+-- tooltips without mutating GameTooltip's shared backdrop.
 local addonTooltipActive = false
-local origGameTooltipBackdrop
 
-local function CaptureDefaultTooltipBackdrop(tt)
-    if tt and not origGameTooltipBackdrop and type(tt.GetBackdrop) == "function" then
-        origGameTooltipBackdrop = tt:GetBackdrop()
-    end
-end
+local DEFAULT_TOOLTIP_BACKDROP = {
+    bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+    edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+    tile = true,
+    tileSize = 16,
+    edgeSize = 16,
+    insets = { left = 4, right = 4, top = 4, bottom = 4 },
+}
 
 local function HideAddonTooltipStyle(tt)
     tt = tt or GameTooltip
@@ -141,22 +144,27 @@ local function HideAddonTooltipStyle(tt)
             tex:Hide()
         end
     end
-    if origGameTooltipBackdrop and type(tt.SetBackdrop) == "function" and not tt:GetBackdrop() then
-        tt:SetBackdrop(origGameTooltipBackdrop)
+end
+
+local function RestoreNonAddonTooltipBackdrop(tt)
+    tt = tt or GameTooltip
+    if not tt or type(tt.GetBackdrop) ~= "function" or type(tt.SetBackdrop) ~= "function" then
+        return
+    end
+    local current = tt:GetBackdrop()
+    if current then
+        tt:SetBackdrop(current)
+    else
+        tt:SetBackdrop(DEFAULT_TOOLTIP_BACKDROP)
     end
 end
 
 local function ApplySolidTooltipStyle(tt)
     tt = tt or GameTooltip
     if not tt then return end
-    CaptureDefaultTooltipBackdrop(tt)
     if not addonTooltipActive then
         HideAddonTooltipStyle(tt)
         return
-    end
-
-    if type(tt.SetBackdrop) == "function" then
-        tt:SetBackdrop(nil)
     end
 
     if not tt._raSolidBg then
@@ -206,12 +214,10 @@ local function ApplySolidTooltipStyle(tt)
     end
 end
 
-CaptureDefaultTooltipBackdrop(GameTooltip)
-
 hooksecurefunc(GameTooltip, "SetOwner", function(self)
-    CaptureDefaultTooltipBackdrop(self)
     if not addonTooltipActive then
         HideAddonTooltipStyle(self)
+        RestoreNonAddonTooltipBackdrop(self)
     end
 end)
 
@@ -220,12 +226,17 @@ GameTooltip:HookScript("OnShow", function(self)
         ApplySolidTooltipStyle(self)
     else
         HideAddonTooltipStyle(self)
+        RestoreNonAddonTooltipBackdrop(self)
     end
 end)
 
 GameTooltip:HookScript("OnHide", function(self)
+    local wasAddonTooltip = addonTooltipActive
     addonTooltipActive = false
     HideAddonTooltipStyle(self)
+    if wasAddonTooltip then
+        RestoreNonAddonTooltipBackdrop(self)
+    end
 end)
 
 local function BeginAddonTooltip(owner, anchor)
