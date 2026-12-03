@@ -2,6 +2,22 @@
 
 Standalone raid assignment manager for Wrath of the Lich King clients (Interface 30300). Pick who handles each raid cooldown or role from your current group, sync assignments across raid leaders/assistants, and announce the result to raid chat in one click.
 
+## Table of Contents
+- [Install](#install)
+- [Tabs](#tabs)
+  - [Roster](#roster)
+  - [General](#general)
+  - [ICC](#icc)
+  - [RS (Ruby Sanctum)](#rs-ruby-sanctum)
+  - [Pug Tools](#pug-tools)
+- [How assignments work](#how-assignments-work)
+- [Permissions, Sync & Peers](#permissions-sync--peers)
+- [Announcing](#announcing)
+- [Options, Test mode & Debug logging](#options-test-mode--debug-logging)
+- [Slash commands](#slash-commands)
+- [Changelog](#changelog)
+- [Screenshots](#screenshots)
+
 ## Install
 1. Extract the `RaidAssignments` folder into `World of Warcraft/Interface/AddOns/`.
 2. Enable **RaidAssignments** on the character selection AddOns screen.
