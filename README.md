@@ -1,6 +1,6 @@
 # RaidAssignments (WotLK 3.3.5a)
 
-Standalone raid assignment manager for Wrath of the Lich King clients (Interface 30300). Pick who handles each raid cooldown or role from your current group, then announce the result to raid chat in one click.
+Standalone raid assignment manager for Wrath of the Lich King clients (Interface 30300). Pick who handles each raid cooldown or role from your current group, sync assignments across raid leaders/assistants, and announce the result to raid chat in one click.
 
 ## Install
 1. Extract the `RaidAssignments` folder into `World of Warcraft/Interface/AddOns/`.
@@ -12,21 +12,26 @@ Standalone raid assignment manager for Wrath of the Lich King clients (Interface
 ### Roster
 - **Main Tank**, **Main Assist** and **Third Tank** dropdowns, limited to tank-capable classes (Warrior, Paladin, Death Knight, Druid). Main Tank and Main Assist follow `/mt` (`MAINTANK`) and `/ma` (`MAINASSIST`) and can be overridden manually.
 - **Healers**: 6 dropdowns (Priest, Paladin, Druid, Shaman). Not used for anything yet.
-- **Clear this tab** resets the tab's picks. It does not reset tanks assigned via `/mt` and `/ma`.
+- **Clear this tab** resets the tab's picks after a confirmation. It does not reset tanks assigned via `/mt` and `/ma`.
+- **Clear all tabs** (next to **Clear this tab**) resets every tab and the loot rules after a confirmation warning.
 
 ### General
 General raid cooldowns: **Innervate** (with recipient target), **Aura Mastery** and **Divine Sacrifice**.
 
 ### ICC
-- Main Tank and Main Assist, shown read-only from the Roster tab and included in the announcement.
-- Lich King sections: **Raging Spirits (1,3)** and **Raging Spirits (2,4)** (Rogue/Hunter pairs), **Hymn of Hope**, **Holy Wrath** and **Hand of Salvation** (with target).
+- Main Tank and Off Tank (from Roster Main Assist), shown read-only from the Roster tab and included in the announcement.
+- Lich King sections: **Raging Spirits (1,3)** and **Raging Spirits (2,4)** (Rogue/Hunter pairs), **Lich King - Transition Phase 1** (**Hymn of Hope**, Priest), **Lich King - Valkyr Stuns** (**Holy Wrath**, Paladin), **Lich King - Transition Phase 2** (**Hymn of Hope**, Priest) and **Hand of Salvation** (with target).
 
 ### RS (Ruby Sanctum)
-- Outside tank, outside adds tank and inside tank, shown read-only from the Roster tab (Main Tank, Main Assist and Third Tank) and included in the announcement.
-- **Outside Dispel Main**, **Outside Dispel Backup**, **1st Dispel/Hand of Freedom**, **2nd Dispel/Hand of Freedom** and **Inside Judgement of Light** (Paladin).
+- Outside Main Tank, Outside Adds Tank and Inside Main Tank, shown read-only from the Roster tab (Main Tank, Main Assist and Third Tank) and included in the announcement.
+- **Outside Dispel Main** and **Outside Dispel Backup** (dispeller classes: Priest, Paladin, Shaman, Druid, Mage).
+- **1st Dispel/Hand of Freedom**, **2nd Dispel/Hand of Freedom** and **Inside Judgement of Light** (Paladin only).
+- **Inside Mana Combo** and **Outside Mana Combo**: two dropdowns each (**Hymn of Hope** for Priest and **Mana Tide** for Shaman), with one label per column above the first row. A column is hidden when the raid has no Priest or no Shaman.
 
 ### Pug Tools
 - **Edit Loot Rules** text box with a **Post Loot Rules** button.
+- **Paladin Buffs**: one dropdown each for **Blessing of Kings**, **Blessing of Might**, **Blessing of Wisdom** and **Blessing of Sanctuary** (Paladins only), with a **Post Buff Assignments** button.
+- **Announce assignments** works on this tab and reports the configured paladin buffs.
 - A mock **Main Spec Changes** button (placeholder).
 
 ## How assignments work
@@ -43,32 +48,34 @@ General raid cooldowns: **Innervate** (with recipient target), **Aura Mastery** 
   | Holy Wrath | Paladin | 4 |
   | Hand of Salvation | Paladin | 5 |
 
-  Sections with no eligible raiders show "No eligible raiders in the raid." Picks in hidden slots are kept.
+  Options that no one in the group can provide (for example Hymn of Hope with no Priest) are hidden, along with their section heading. A tab with nothing available shows "No eligible raiders in the raid for this tab." Picks in hidden slots are kept.
 - Assignments are saved in `RaidAssignmentsDB`.
+
+## Permissions, Sync & Peers
+- **Mode indicator & read-only mode:** The title bar displays your current mode (`[SOLO]`, `[LEADER/ASSIST]`, `[READ-ONLY]`, or `[TEST MODE]`) — hover over it for a breakdown of all modes and why your current mode is active. When in a raid, only the raid leader or an assistant (`[LEADER/ASSIST]`) can edit assignments, change the announcement channel, clear tabs, or announce to chat. Other raid members see `[READ-ONLY]` and automatically receive live assignment updates pushed by leaders/assistants.
+- **Addon Peers:** The main window header displays the total count of `RaidAssignments` users in your current party/raid (including yourself) — hover over it to see peers and their addon versions. Open **Options** (`RaidAssignments Options`) to access the **Peers** window or type `/ras peers`. Click **Ping Peers** (5-second cooldown) to refresh. Use `/ras peers list` to print detected peers to chat.
 
 ## Announcing
 - **Announce assignments** posts a `[RaidAssignments]` header followed by one line per assigned item. Unassigned slots, empty sections and players who have left the raid are skipped.
-- Use the **Send to** button (or `/ras channel raid|rw`) to choose `/raid` or `/rw` (raid warning). Parties always use `/party`. The choice is saved.
+- Use the **Send to** button (or `/ras channel raid|rw`) to choose `/raid` or `/rw` (raid warning). In `/raid` mode the header is sent as a raid warning reading `[Check Raid Assignments In Chat]` and the rest goes to raid chat. Parties always use `/party`. The choice is saved.
 - In a raid, posting requires raid leader or assistant. Otherwise, or when solo, the report is printed to your local chat frame and nothing is sent.
-- Spam protection: **Announce assignments** and **Post Loot Rules** share a 5 second cooldown. The announce tooltip shows how many lines will be sent, previews the first 15 of them, and shows a red warning above 10.
+- **Spam protection:** **Announce assignments** and **Post Loot Rules** share a 5-second cooldown and a sliding burst limit of 4 sends per 30 seconds. The announce tooltip shows how many lines will be sent, previews the first 15 of them, and shows a red warning above 10.
 
-## Test mode
-Click **Test mode** in the bottom row or type `/ras test`.
-- Loads a built-in 25-player mock roster and fills every field with fake picks, even when solo.
-- Reports and loot rules print to your local chat frame instead of being sent.
-- Uses separate storage, so your real assignments and tanks are never touched. Turning it off restores them.
-- Always off after logging in. Leftover test data is discarded.
-
-## Debug logging
-- Toggle with the **Debug** button or `/ras debug [on|off|echo]`. While on, the addon records tab changes, dropdown selections, roster changes, test mode toggles, announcement attempts and every line sent. Errors are always recorded. `echo` also prints each line to the chat frame.
-- Open the log with the **Log** button or `/ras log`. It is scrollable and copyable. `/ras log clear` empties it.
-- The log keeps the last 300 lines and is saved between sessions.
+## Options, Test mode & Debug logging
+Click **Options** in the bottom-right row (or type `/ras options`) to open the **RaidAssignments Options** window containing:
+- **Test mode** (or `/ras test`): Loads a built-in 25-player mock roster and fills every field with fake picks, even when solo. Reports and loot rules print to your local chat frame instead of being sent. Uses separate storage, so your real assignments and tanks are never touched. Always off after logging in.
+- **Debug logging** (or `/ras debug [on|off|echo]`): Records tab changes, dropdown selections, roster changes, test mode toggles, announcement attempts, sync events, and every line sent. Errors are always recorded. `echo` also prints each line to the chat frame.
+- **Log** (or `/ras log`): Opens the scrollable, copyable debug log viewer (keeps the last 300 lines across sessions). `/ras log clear` empties it.
+- **Peers** (or `/ras peers`): Opens the Addon Peers window listing detected peers and their versions.
 
 ## Slash commands
 
 | Command | Action |
 |---|---|
 | `/ras`, `/raidassign`, `/raidassignments` | Open or close the window |
+| `/ras options` | Open or close the Options window |
+| `/ras peers [list]` | Open the Addon Peers window (or print peers to chat with `list`) |
+| `/ras sync` | Push assignments (leader/assist) or request sync (read-only) |
 | `/ras test` | Toggle test mode |
 | `/ras debug [on\|off\|echo]` | Control debug logging |
 | `/ras log` / `/ras log clear` | Open or clear the log |
@@ -90,5 +97,3 @@ See [CHANGELOG.md](CHANGELOG.md) for the version history.
 ![RaidAssignments screenshot 4](screenshots/ras4.png)
 
 ![RaidAssignments screenshot 5](screenshots/ras5.png)
-
-![RaidAssignments screenshot 6](screenshots/ras6.png)
