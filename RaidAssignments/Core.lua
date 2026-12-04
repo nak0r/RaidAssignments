@@ -1,0 +1,1112 @@
+-- RaidAssignments - Core.lua
+-- SavedVariables defaults, helpers, window/tooltip styling, roster/class utilities,
+-- assignment definitions, announcement formatting, and spam/cooldown protection.
+
+local ADDON, RA = ...
+RA.ADDON = ADDON
+RA.UI = RA.UI or {}
+RA.MS = RA.MS or {}
+RA.Sync = RA.Sync or {}
+RA.Peers = RA.Peers or {}
+
+RaidAssignmentsDB = RaidAssignmentsDB or {}
+
+RA.defaults = {
+    assignments = {},
+    rosterTanks = {
+        mt = nil,
+        ma = nil,
+        third = nil,
+    },
+    activeTab = "ICC",
+    testMode = false,
+    lootRules = "",
+    msDuration = 60,    -- seconds to listen for MS changes
+    msFinal = { accepted = false, list = {} },
+    channel = "RAID",   -- "RAID" (/raid) or "RW" (/rw raid warning)
+    debug = false,
+    debugEcho = false,  -- also echo every debug line to the chat frame
+    debugLog = {},
+}
+
+function RA.CopyDefaults(src, dst)
+    if type(dst) ~= "table" then dst = {} end
+    for k, v in pairs(src) do
+        if type(v) == "table" then
+            dst[k] = RA.CopyDefaults(v, dst[k])
+        elseif dst[k] == nil then
+            dst[k] = v
+        end
+    end
+    return dst
+end
+
+function RA.Trim(s)
+    return (s or ""):gsub("^%s+", ""):gsub("%s+$", "")
+end
+
+function RA.StripRealm(name)
+    if not name or name == "" then return nil end
+    return name:match("^[^-]+") or name
+end
+
+function RA.PlayerName(name)
+    if not name or name == "" then return "" end
+    return name
+end
+
+-- Debug logging: lines are kept in RaidAssignmentsDB.debugLog (ring buffer,
+-- saved between sessions) while Debug is ON. Errors are always recorded.
+RA.MAX_LOG_LINES = 300
+RA.logHook = nil -- set by the log window so it can refresh live
+
+function RA.Log(level, fmt, ...)
+    local db = RaidAssignmentsDB
+    if not db then return end
+    if not db.debug and level ~= "ERROR" then return end
+    local args = {}
+    for i = 1, select("#", ...) do args[i] = tostring((select(i, ...))) end
+    local ok, msg = pcall(string.format, fmt, unpack(args))
+    if not ok then msg = tostring(fmt) end
+    local line = date("%H:%M:%S") .. " [" .. level .. "] " .. msg
+    db.debugLog = db.debugLog or {}
+    table.insert(db.debugLog, line)
+    while #db.debugLog > RA.MAX_LOG_LINES do table.remove(db.debugLog, 1) end
+    if level == "ERROR" or (db.debug and db.debugEcho) then
+        DEFAULT_CHAT_FRAME:AddMessage("|cff888888RA debug:|r " .. line)
+    end
+    if RA.logHook then RA.logHook() end
+end
+
+function RA.Notice(text)
+    DEFAULT_CHAT_FRAME:AddMessage("|cff33ff99RaidAssignments:|r " .. text)
+end
+
+-- Helper to apply a solid opaque black background + gold border to any frame
+-- so ElvUI skinning or backdrop transparency never makes windows see-through.
+local function LockTextureSolid(tex, r, g, b, a, layer)
+    if not tex or tex._raLocked then return end
+    tex._raLocked = true
+    tex._raApplying = false
+    tex._raColor = { r, g, b, a }
+    tex:SetDrawLayer(layer or "BACKGROUND")
+    tex:SetTexture(r, g, b, a)
+    tex:SetVertexColor(r, g, b, a)
+    tex:Show()
+
+    hooksecurefunc(tex, "Hide", function(self)
+        if self._raLocked and not self._raApplying then
+            self._raApplying = true
+            self:Show()
+            self._raApplying = false
+        end
+    end)
+
+    hooksecurefunc(tex, "SetAlpha", function(self, alpha)
+        local targetAlpha = (self._raColor and self._raColor[4]) or 1
+        if self._raLocked and not self._raApplying and alpha ~= targetAlpha then
+            self._raApplying = true
+            self:SetAlpha(targetAlpha)
+            self._raApplying = false
+        end
+    end)
+
+    hooksecurefunc(tex, "SetVertexColor", function(self, cr, cg, cb, ca)
+        if self._raLocked and not self._raApplying and self._raColor then
+            local tr, tg, tb, ta = unpack(self._raColor)
+            if cr ~= tr or cg ~= tg or cb ~= tb or (ca and ca ~= ta) then
+                self._raApplying = true
+                self:SetVertexColor(tr, tg, tb, ta)
+                self._raApplying = false
+            end
+        end
+    end)
+end
+
+function RA.ProtectFromElvUISkin(targetFrame)
+    if not targetFrame or targetFrame._raSkinProtected then return end
+    targetFrame._raSkinProtected = true
+    targetFrame.SetTemplate = function() end
+    targetFrame.StripTextures = function() end
+    targetFrame.CreateBackdrop = function() end
+    targetFrame.SetBackdrop = function() end
+end
+
+function RA.ApplySolidBlackWindow(targetFrame, strata)
+    RA.ProtectFromElvUISkin(targetFrame)
+    if strata then
+        targetFrame:SetFrameStrata(strata)
+    end
+
+    if not targetFrame._solidBg then
+        local bg = targetFrame:CreateTexture(nil, "BACKGROUND")
+        bg:SetAllPoints(targetFrame)
+        targetFrame._solidBg = bg
+        LockTextureSolid(bg, 0, 0, 0, 1, "BACKGROUND")
+
+        local borderColor = { 0.65, 0.55, 0.32, 1 }
+
+        local bTop = targetFrame:CreateTexture(nil, "BORDER")
+        bTop:SetPoint("TOPLEFT", 2, -2)
+        bTop:SetPoint("TOPRIGHT", -2, -2)
+        bTop:SetHeight(2)
+        bTop:SetTexture(unpack(borderColor))
+        LockTextureSolid(bTop, borderColor[1], borderColor[2], borderColor[3], borderColor[4], "BORDER")
+
+        local bBottom = targetFrame:CreateTexture(nil, "BORDER")
+        bBottom:SetPoint("BOTTOMLEFT", 2, 2)
+        bBottom:SetPoint("BOTTOMRIGHT", -2, 2)
+        bBottom:SetHeight(2)
+        bBottom:SetTexture(unpack(borderColor))
+        LockTextureSolid(bBottom, borderColor[1], borderColor[2], borderColor[3], borderColor[4], "BORDER")
+
+        local bLeft = targetFrame:CreateTexture(nil, "BORDER")
+        bLeft:SetPoint("TOPLEFT", 2, -2)
+        bLeft:SetPoint("BOTTOMLEFT", 2, 2)
+        bLeft:SetWidth(2)
+        bLeft:SetTexture(unpack(borderColor))
+        LockTextureSolid(bLeft, borderColor[1], borderColor[2], borderColor[3], borderColor[4], "BORDER")
+
+        local bRight = targetFrame:CreateTexture(nil, "BORDER")
+        bRight:SetPoint("TOPRIGHT", -2, -2)
+        bRight:SetPoint("BOTTOMRIGHT", -2, 2)
+        bRight:SetWidth(2)
+        bRight:SetTexture(unpack(borderColor))
+        LockTextureSolid(bRight, borderColor[1], borderColor[2], borderColor[3], borderColor[4], "BORDER")
+    end
+
+    targetFrame._solidBg:SetAllPoints(targetFrame)
+    targetFrame._solidBg:Show()
+end
+
+-- Apply a solid opaque black background + gold border to GameTooltip only
+-- while owned by this addon; hide addon textures otherwise without touching
+-- non-addon tooltip backdrops.
+local addonTooltipActive = false
+
+local function HideAddonTooltipStyle(tt)
+    tt = tt or GameTooltip
+    if not tt then return end
+    if tt._raSolidBg then
+        tt._raSolidBg:Hide()
+    end
+    if tt._raBorders then
+        for _, tex in ipairs(tt._raBorders) do
+            tex:Hide()
+        end
+    end
+end
+
+function RA.ApplySolidTooltipStyle(tt)
+    tt = tt or GameTooltip
+    if not tt or not addonTooltipActive then
+        HideAddonTooltipStyle(tt)
+        return
+    end
+
+    if not tt._raSolidBg then
+        local bg = tt:CreateTexture(nil, "BACKGROUND")
+        bg:SetAllPoints(tt)
+        tt._raSolidBg = bg
+
+        local r, g, b, a = 0.65, 0.55, 0.32, 1
+        local bTop = tt:CreateTexture(nil, "BORDER")
+        bTop:SetPoint("TOPLEFT", tt, "TOPLEFT", 1, -1)
+        bTop:SetPoint("TOPRIGHT", tt, "TOPRIGHT", -1, -1)
+        bTop:SetHeight(2)
+        bTop:SetTexture(r, g, b, a)
+
+        local bBottom = tt:CreateTexture(nil, "BORDER")
+        bBottom:SetPoint("BOTTOMLEFT", tt, "BOTTOMLEFT", 1, 1)
+        bBottom:SetPoint("BOTTOMRIGHT", tt, "BOTTOMRIGHT", -1, 1)
+        bBottom:SetHeight(2)
+        bBottom:SetTexture(r, g, b, a)
+
+        local bLeft = tt:CreateTexture(nil, "BORDER")
+        bLeft:SetPoint("TOPLEFT", tt, "TOPLEFT", 1, -1)
+        bLeft:SetPoint("BOTTOMLEFT", tt, "BOTTOMLEFT", 1, 1)
+        bLeft:SetWidth(2)
+        bLeft:SetTexture(r, g, b, a)
+
+        local bRight = tt:CreateTexture(nil, "BORDER")
+        bRight:SetPoint("TOPRIGHT", tt, "TOPRIGHT", -1, -1)
+        bRight:SetPoint("BOTTOMRIGHT", tt, "BOTTOMRIGHT", -1, 1)
+        bRight:SetWidth(2)
+        bRight:SetTexture(r, g, b, a)
+
+        tt._raBorders = { bTop, bBottom, bLeft, bRight }
+    end
+
+    tt._raSolidBg:SetDrawLayer("BACKGROUND")
+    tt._raSolidBg:SetAllPoints(tt)
+    tt._raSolidBg:SetTexture(0, 0, 0, 1)
+    tt._raSolidBg:SetVertexColor(0, 0, 0, 1)
+    tt._raSolidBg:Show()
+
+    if tt._raBorders then
+        for _, tex in ipairs(tt._raBorders) do
+            tex:SetDrawLayer("BORDER")
+            tex:Show()
+        end
+    end
+end
+
+hooksecurefunc(GameTooltip, "SetOwner", function(self)
+    if not addonTooltipActive then
+        HideAddonTooltipStyle(self)
+    end
+end)
+
+GameTooltip:HookScript("OnShow", function(self)
+    if addonTooltipActive then
+        RA.ApplySolidTooltipStyle(self)
+    else
+        HideAddonTooltipStyle(self)
+    end
+end)
+
+GameTooltip:HookScript("OnHide", function(self)
+    addonTooltipActive = false
+    HideAddonTooltipStyle(self)
+end)
+
+function RA.BeginAddonTooltip(owner, anchor)
+    addonTooltipActive = true
+    GameTooltip:SetOwner(owner, anchor or "ANCHOR_TOP")
+    RA.ApplySolidTooltipStyle(GameTooltip)
+end
+
+-- Sets up the tooltip (owner + style) but does NOT show it: showing an empty
+-- tooltip makes the client hide it again, which broke the button tooltips.
+-- Callers add their lines and then call GameTooltip:Show() themselves.
+function RA.ShowAddonTooltip(owner, anchor)
+    RA.BeginAddonTooltip(owner, anchor)
+end
+
+-- UnitIsRaidLeader/UnitIsRaidOfficer do not exist in 3.3.5a; read our own
+-- rank from the raid roster instead (2 = leader, 1 = assistant).
+function RA.PlayerCanAnnounceInRaid()
+    local me = RA.StripRealm(UnitName("player"))
+    for i = 1, GetNumRaidMembers() do
+        local name, rank = GetRaidRosterInfo(i)
+        if name and RA.StripRealm(name) == me then
+            return (rank or 0) >= 1
+        end
+    end
+    return false
+end
+
+-- Read-only mode: in a raid, only raid leader (rank 2) or assistant (rank 1)
+-- can change values or send reports to the raid.
+function RA.IsReadOnlyMode()
+    if RaidAssignmentsDB and RaidAssignmentsDB.testMode then
+        return false
+    end
+    if GetNumRaidMembers() and GetNumRaidMembers() > 0 then
+        return not RA.PlayerCanAnnounceInRaid()
+    end
+    return false
+end
+
+RA.MOCK_ROSTER = {
+    -- Ideal raid comp (25): 2 DK, 4 Paladin, 3 Priest, 2 Shaman, 4 Druid,
+    -- 2 Rogue, 2 Hunter, 3 Warrior, 3 Mage.
+    {name="Frostbyte", class="DEATHKNIGHT"}, {name="Rime", class="DEATHKNIGHT"},
+    {name="Aegwynn", class="PALADIN"}, {name="Glimmer", class="PALADIN"},
+    {name="Uther", class="PALADIN"}, {name="Valoria", class="PALADIN"},
+    {name="Duskfall", class="PRIEST"}, {name="Lumina", class="PRIEST"},
+    {name="Xandria", class="PRIEST"},
+    {name="Juniper", class="SHAMAN"}, {name="Starcaller", class="SHAMAN"},
+    {name="Emberlyn", class="DRUID"}, {name="Moonwhisper", class="DRUID"},
+    {name="Thistle", class="DRUID"}, {name="Ysera", class="DRUID"},
+    {name="Kestrel", class="ROGUE"}, {name="Quickstep", class="ROGUE"},
+    {name="Hawkeye", class="HUNTER"}, {name="Thorn", class="HUNTER"},
+    {name="Boulderfist", class="WARRIOR"}, {name="Ironhide", class="WARRIOR"},
+    {name="Oakenshield", class="WARRIOR"},
+    {name="Arcanis", class="MAGE"}, {name="Cinder", class="MAGE"},
+    {name="Pyrestorm", class="MAGE"},
+}
+
+RA.TANK_CLASSES = { WARRIOR = true, PALADIN = true, DEATHKNIGHT = true, DRUID = true }
+RA.DISPEL_CLASSES = { PRIEST = true, PALADIN = true, SHAMAN = true, DRUID = true, MAGE = true }
+RA.MANA_COMBO_CLASSES = { PRIEST = true, SHAMAN = true }
+RA.HEALER_CLASSES = { PRIEST = true, PALADIN = true, DRUID = true, SHAMAN = true }
+RA.MAX_HEALERS = 6
+RA.RAGING_SPIRITS_CLASSES = { ROGUE = true, HUNTER = true }
+
+function RA.SortRosterByClassThenName(roster)
+    table.sort(roster, function(a, b)
+        local ca = a.class or ""
+        local cb = b.class or ""
+        if ca ~= cb then
+            return ca < cb
+        end
+        return (a.name or "") < (b.name or "")
+    end)
+    return roster
+end
+
+function RA.GetRoster()
+    local roster = {}
+    if RaidAssignmentsDB and RaidAssignmentsDB.testMode then
+        for i, member in ipairs(RA.MOCK_ROSTER) do
+            roster[i] = { name = member.name, class = member.class }
+        end
+        return RA.SortRosterByClassThenName(roster)
+    end
+    if GetNumRaidMembers() and GetNumRaidMembers() > 0 then
+        for i = 1, GetNumRaidMembers() do
+            local name, _, _, _, _, class = GetRaidRosterInfo(i)
+            if name then
+                name = RA.StripRealm(name)
+                table.insert(roster, { name = name, class = class })
+            end
+        end
+    elseif GetNumPartyMembers() and GetNumPartyMembers() > 0 then
+        table.insert(roster, { name = RA.StripRealm(UnitName("player")), class = select(2, UnitClass("player")) })
+        for i = 1, GetNumPartyMembers() do
+            local unit = "party" .. i
+            if UnitExists(unit) then
+                table.insert(roster, { name = RA.StripRealm(UnitName(unit)), class = select(2, UnitClass(unit)) })
+            end
+        end
+    elseif UnitName("player") then
+        table.insert(roster, { name = RA.StripRealm(UnitName("player")), class = select(2, UnitClass("player")) })
+    end
+    return RA.SortRosterByClassThenName(roster)
+end
+
+function RA.FilterRosterByClasses(roster, allowedClasses)
+    if not allowedClasses then
+        return roster
+    end
+    local filtered = {}
+    for _, member in ipairs(roster) do
+        if member.class and allowedClasses[member.class] then
+            table.insert(filtered, member)
+        end
+    end
+    return filtered
+end
+
+function RA.DetectRoleTank(roleName, roster)
+    if RaidAssignmentsDB and RaidAssignmentsDB.testMode then
+        if roleName == "MAINTANK" then
+            return "Boulderfist"
+        elseif roleName == "MAINASSIST" then
+            return "Frostbyte"
+        end
+    end
+    if GetNumRaidMembers() and GetNumRaidMembers() > 0 then
+        for i = 1, GetNumRaidMembers() do
+            local name, _, _, _, _, _, _, _, _, role = GetRaidRosterInfo(i)
+            if name and role == roleName then
+                local clean = RA.StripRealm(name)
+                for _, member in ipairs(roster) do
+                    if member.name == clean then
+                        return clean
+                    end
+                end
+                return clean
+            end
+        end
+    end
+    return nil
+end
+
+function RA.ClassColor(class)
+    local c = RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
+    if c then return c.r, c.g, c.b end
+    return 1, 1, 1
+end
+
+function RA.MakeButton(parent, text, width, height, onClick)
+    local b = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+    b:SetText(text)
+    b:SetWidth(width)
+    b:SetHeight(height or 22)
+    b:SetScript("OnClick", onClick)
+    return b
+end
+
+function RA.MakeLabel(parent, text, x, y, size)
+    local fs = parent:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    fs:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
+    fs:SetText(text)
+    if size then fs:SetFont(STANDARD_TEXT_FONT, size, "OUTLINE") end
+    return fs
+end
+
+-- WotLK character names are at most 12 letters. Measure the widest plausible
+-- name (twelve capital W's) in the dropdown font so no name is ever cut off.
+local ddWidthCache
+local ddMeasure
+function RA.NameDropdownWidth()
+    if not ddWidthCache then
+        ddMeasure = ddMeasure or UIParent:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        ddMeasure:Hide()
+        local w = 0
+        for _, sample in ipairs({ "WWWWWWWWWWWW", "— unassigned —" }) do
+            ddMeasure:SetText(sample)
+            w = math.max(w, ddMeasure:GetStringWidth() or 0)
+        end
+        ddWidthCache = math.min(135, math.max(115, math.ceil(w) + 12))
+    end
+    return ddWidthCache
+end
+
+-- Class-colored name text for the box shown on a dropdown (not the menu list).
+function RA.ColoredNameText(name, class)
+    if not name then return "— unassigned —" end
+    if not class then
+        for _, member in ipairs(RA.GetRoster()) do
+            if member.name == name then class = member.class break end
+        end
+    end
+    if not class or not (RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]) then return name end
+    local r, g, b = RA.ClassColor(class)
+    return string.format("|cff%02x%02x%02x%s|r",
+        math.floor(r * 255 + 0.5), math.floor(g * 255 + 0.5), math.floor(b * 255 + 0.5), name)
+end
+
+local dropdownCounter = 0
+function RA.MakeDropdown(parent, width, onChanged)
+    width = RA.NameDropdownWidth()
+    -- UIDropDownMenuTemplate in WoW 3.3.5a derives child-region names from
+    -- frame:GetName(), so dropdown frames must have unique global names.
+    dropdownCounter = dropdownCounter + 1
+    local dd = CreateFrame("Frame", "RaidAssignmentsDropdown" .. dropdownCounter, parent, "UIDropDownMenuTemplate")
+    UIDropDownMenu_SetWidth(dd, width)
+    UIDropDownMenu_SetText(dd, "— unassigned —")
+    dd.value = nil
+    dd.Refresh = function(self, selected, roster, includeNone, readOnly)
+        UIDropDownMenu_Initialize(self, function(frame, level)
+            if readOnly then return end
+            if includeNone then
+                local info = UIDropDownMenu_CreateInfo()
+                info.text = "— unassigned —"
+                info.value = nil
+                info.func = function()
+                    if RA.IsReadOnlyMode() then
+                        RA.Notice("Read-only mode: only raid leader or assistant can change assignments.")
+                        return
+                    end
+                    self.value = nil
+                    UIDropDownMenu_SetText(self, "— unassigned —")
+                    if onChanged then onChanged(nil) end
+                end
+                UIDropDownMenu_AddButton(info, level)
+            end
+            for _, member in ipairs(roster) do
+                local info = UIDropDownMenu_CreateInfo()
+                local r, g, b = RA.ClassColor(member.class)
+                local colorCode = string.format("%02x%02x%02x",
+                    math.floor((r or 1) * 255 + 0.5),
+                    math.floor((g or 1) * 255 + 0.5),
+                    math.floor((b or 1) * 255 + 0.5))
+                info.text = "|cff" .. colorCode .. (member.name or "Unknown") .. "|r"
+                info.value = member.name
+                info.func = function()
+                    if RA.IsReadOnlyMode() then
+                        RA.Notice("Read-only mode: only raid leader or assistant can change assignments.")
+                        return
+                    end
+                    self.value = member.name
+                    UIDropDownMenu_SetText(self, RA.ColoredNameText(member.name, member.class))
+                    if onChanged then onChanged(member.name) end
+                end
+                UIDropDownMenu_AddButton(info, level)
+            end
+        end)
+        self.value = selected
+        local selectedClass
+        for _, member in ipairs(roster or {}) do
+            if member.name == selected then selectedClass = member.class break end
+        end
+        UIDropDownMenu_SetText(self, RA.ColoredNameText(selected, selectedClass))
+        if readOnly then
+            UIDropDownMenu_DisableDropDown(self)
+        else
+            UIDropDownMenu_EnableDropDown(self)
+        end
+    end
+    return dd
+end
+
+RA.definitions = {
+    -- Dynamic entries: slot count = number of raiders of `class` in the roster,
+    -- limited by `cap` (nil = uncapped). Slot 1 keeps the legacy saved key.
+    { tab="GEN", title="General raid assignments", base="innervate", label="Innervate", dynamic=true, class="DRUID", cap=nil, target=true, classes={ DRUID = true } },
+    { tab="GEN", title="General raid assignments", base="focusmagic", label="Focus Magic", dynamic=true, class="MAGE", cap=nil, target=true, classes={ MAGE = true } },
+    { tab="GEN", title="General raid assignments", base="aura", label="Aura Mastery", dynamic=true, class="PALADIN", cap=4, classes={ PALADIN = true } },
+    { tab="GEN", title="General raid assignments", base="dsac", label="Divine Sacrifice", dynamic=true, class="PALADIN", cap=3, classes={ PALADIN = true } },
+
+    {
+        tab="ICC",
+        title="Lich King - Raging Spirits",
+        key="rs_odd",
+        label="Raging Spirits (1,3)",
+        multi=true,
+        slots={ "raider1", "raider2" },
+        classes=RA.RAGING_SPIRITS_CLASSES,
+    },
+    {
+        tab="ICC",
+        title="Lich King - Raging Spirits",
+        key="rs_even",
+        label="Raging Spirits (2,4)",
+        multi=true,
+        slots={ "raider3", "raider4" },
+        classes=RA.RAGING_SPIRITS_CLASSES,
+    },
+    { tab="ICC", title="Lich King - Transition Phase 1", key="hymn_p1", label="Hymn of Hope", classes={ PRIEST = true } },
+    { tab="ICC", title="Lich King - Valkyr Stuns", base="holywrath", label="Holy Wrath", dynamic=true, class="PALADIN", cap=4, classes={ PALADIN = true } },
+    { tab="ICC", title="Lich King - Transition Phase 2", key="hymn_p2", label="Hymn of Hope", classes={ PRIEST = true } },
+    { tab="ICC", title="Lich King - End of transition", base="salvation", label="Hand of Salvation", dynamic=true, class="PALADIN", cap=5, target=true, classes={ PALADIN = true } },
+
+    { tab="RS", title="Dispellers", key="rs_outdisp1", label="Outside Dispel Main", classes=RA.DISPEL_CLASSES },
+    { tab="RS", title="Dispellers", key="rs_outdisp2", label="Outside Dispel Backup", classes=RA.DISPEL_CLASSES },
+    { tab="RS", title="Dispellers", key="rs_indisp1", label="1st Dispel/Hand of Freedom", classes={ PALADIN = true } },
+    { tab="RS", title="Dispellers", key="rs_indisp2", label="2nd Dispel/Hand of Freedom", classes={ PALADIN = true } },
+    { tab="RS", title="Paladin Buffs", key="rs_jol", label="Inside Judgement of Light", classes={ PALADIN = true } },
+    { tab="RS", title="Mana Combos", key="rs_mana_inside", label="Inside Mana Combo", combo=true, classes=RA.MANA_COMBO_CLASSES },
+    { tab="RS", title="Mana Combos", key="rs_mana_outside", label="Outside Mana Combo", combo=true, classes=RA.MANA_COMBO_CLASSES },
+
+    -- Pug Tools: Paladin Buffs (the panel is built by hand; these entries only
+    -- provide saved keys, sync, test data and clearing).
+    { tab="PUG", title="Paladin Buffs", key="pug_buff_kings", label="Blessing of Kings", classes={ PALADIN = true } },
+    { tab="PUG", title="Paladin Buffs", key="pug_buff_might", label="Blessing of Might", classes={ PALADIN = true } },
+    { tab="PUG", title="Paladin Buffs", key="pug_buff_wisdom", label="Blessing of Wisdom", classes={ PALADIN = true } },
+    { tab="PUG", title="Paladin Buffs", key="pug_buff_sanctuary", label="Blessing of Sanctuary", classes={ PALADIN = true } },
+}
+
+function RA.CountClasses(roster)
+    local counts = {}
+    for _, member in ipairs(roster) do
+        if member.class then counts[member.class] = (counts[member.class] or 0) + 1 end
+    end
+    return counts
+end
+
+-- Expand dynamic entries into concrete slot definitions for the given roster.
+-- all=true expands every possible slot (used by "Clear this tab").
+function RA.ExpandDefinitions(roster, all)
+    local counts = RA.CountClasses(roster or {})
+    local out = {}
+    for _, def in ipairs(RA.definitions) do
+        if def.dynamic then
+            local n = counts[def.class] or 0
+            if def.cap and n > def.cap then n = def.cap end
+            if all then n = def.cap or 25 end
+            if n == 0 then
+                -- Keep a placeholder so the group heading can still be shown.
+                local empty = {}
+                for k, v in pairs(def) do empty[k] = v end
+                empty.dynamic = nil
+                empty.empty = true
+                table.insert(out, empty)
+            end
+            for i = 1, n do
+                local slot = {}
+                for k, v in pairs(def) do slot[k] = v end
+                slot.dynamic = nil
+                if def.base == "innervate" and i == 1 then
+                    slot.key = "innervate"
+                else
+                    slot.key = def.base .. i
+                end
+                slot.label = (n > 1) and (def.label .. " " .. i) or def.label
+                table.insert(out, slot)
+            end
+        else
+            table.insert(out, def)
+        end
+    end
+    return out
+end
+
+-- Test mode uses its own assignment/tank tables so fake names never mix with
+-- (or overwrite) the real saved assignments.
+function RA.GetAssignmentStore()
+    if RaidAssignmentsDB.testMode then
+        RaidAssignmentsDB.testAssignments = RaidAssignmentsDB.testAssignments or {}
+        return RaidAssignmentsDB.testAssignments
+    end
+    RaidAssignmentsDB.assignments = RaidAssignmentsDB.assignments or {}
+    return RaidAssignmentsDB.assignments
+end
+
+-- Report selection: options are reported by default; unchecked ones are
+-- stored in RaidAssignmentsDB.reportOff[key] = true.
+function RA.IsReported(key)
+    local off = RaidAssignmentsDB and RaidAssignmentsDB.reportOff
+    return not (off and off[key])
+end
+
+function RA.SetReported(key, on)
+    RaidAssignmentsDB.reportOff = RaidAssignmentsDB.reportOff or {}
+    RaidAssignmentsDB.reportOff[key] = (not on) or nil
+end
+
+function RA.GetTankStore()
+    if RaidAssignmentsDB.testMode then
+        RaidAssignmentsDB.testRosterTanks = RaidAssignmentsDB.testRosterTanks or {}
+        return RaidAssignmentsDB.testRosterTanks
+    end
+    RaidAssignmentsDB.rosterTanks = RaidAssignmentsDB.rosterTanks or {}
+    return RaidAssignmentsDB.rosterTanks
+end
+
+function RA.ResetTankStore()
+    if RaidAssignmentsDB.testMode then
+        RaidAssignmentsDB.testRosterTanks = {}
+    else
+        RaidAssignmentsDB.rosterTanks = {}
+    end
+end
+
+-- Fill the test-mode tables with fake picks for every field that can be
+-- filled from the mock roster (all dynamic slots, targets, tanks).
+function RA.SeedTestData()
+    local roster = {}
+    for i, m in ipairs(RA.MOCK_ROSTER) do roster[i] = { name = m.name, class = m.class } end
+    RA.SortRosterByClassThenName(roster)
+
+    local store = {}
+    local targetCursor = 0
+    local function NextTarget(assignee)
+        for _ = 1, #roster do
+            targetCursor = targetCursor % #roster + 1
+            if roster[targetCursor].name ~= assignee then
+                return roster[targetCursor].name
+            end
+        end
+    end
+
+    -- Each player is used at most once per spell: used[group][name] = true.
+    -- If a spell has more instances than eligible players, the extra
+    -- instances are left unassigned.
+    local used = {}
+    local function Pick(group, eligible)
+        used[group] = used[group] or {}
+        for _, m in ipairs(eligible) do
+            if not used[group][m.name] then
+                used[group][m.name] = true
+                return m.name
+            end
+        end
+    end
+
+    for _, def in ipairs(RA.ExpandDefinitions(roster)) do
+        local eligible = RA.FilterRosterByClasses(roster, def.classes)
+        if #eligible > 0 and not def.empty then
+            if def.combo then
+                local priests = RA.FilterRosterByClasses(roster, { PRIEST = true })
+                local shamans = RA.FilterRosterByClasses(roster, { SHAMAN = true })
+                local entry = {}
+                if #priests > 0 then entry.hymn = Pick("hymn_rs", priests) end
+                if #shamans > 0 then entry.mtt = Pick("mtt", shamans) end
+                if entry.hymn or entry.mtt then store[def.key] = entry end
+            elseif def.multi then
+                local entry = {}
+                for _, slotKey in ipairs(def.slots or { "raider1", "raider2" }) do
+                    entry[slotKey] = Pick("ragingspirits", eligible)
+                end
+                store[def.key] = entry
+            else
+                local group = def.base
+                    or (def.key:match("^hymn_") and "hymn")
+                    or (def.key:match("^rs_outdisp") and "rs_outdisp")
+                    or (def.key:match("^rs_indisp") and "rs_indisp")
+                    or (def.key:match("^pug_buff_") and "pug_buffs")
+                    or def.key
+                local name = Pick(group, eligible)
+                if name then
+                    local entry = { player = name }
+                    if def.target then entry.target = NextTarget(name) end
+                    store[def.key] = entry
+                end
+            end
+        end
+    end
+    RaidAssignmentsDB.testAssignments = store
+    RaidAssignmentsDB.testRosterTanks = {
+        mt = "Boulderfist", ma = "Frostbyte", third = "Oakenshield",
+        heal1 = "Duskfall", heal2 = "Lumina", heal3 = "Aegwynn",
+        heal4 = "Emberlyn", heal5 = "Juniper", heal6 = "Starcaller",
+    }
+    local n = 0
+    for _ in pairs(store) do n = n + 1 end
+    RA.Log("INFO", "seeded test data: %d assignment entries, tanks and healers", n)
+end
+
+function RA.GetData(key)
+    local store = RA.GetAssignmentStore()
+    store[key] = store[key] or {}
+    return store[key]
+end
+
+function RA.GetRosterTanks(roster)
+    local rt = RA.GetTankStore()
+    -- Older versions stored a class name here; it is now a player name.
+    if rt.third == "Warrior" or rt.third == "Paladin" or rt.third == "Death Knight" or rt.third == "Druid" then
+        rt.third = nil
+    end
+    local mt = rt.mt or RA.DetectRoleTank("MAINTANK", roster)
+    local ma = rt.ma or RA.DetectRoleTank("MAINASSIST", roster)
+    return mt, ma, rt.third
+end
+
+RA.currentRosterSet = {}
+function RA.InRoster(name)
+    return name and name ~= "" and RA.currentRosterSet[name] == true
+end
+
+function RA.FormatMultiAssignment(def)
+    local data = RA.GetData(def.key)
+    local slots = def.slots or { "raider1", "raider2" }
+    local names = {}
+    for _, slotKey in ipairs(slots) do
+        local name = data[slotKey]
+        if RA.InRoster(name) then
+            table.insert(names, name)
+        end
+    end
+    if #names == 0 then return nil end
+    return def.label .. ": " .. table.concat(names, ", ")
+end
+
+function RA.FormatComboAssignment(def)
+    local data = RA.GetData(def.key)
+    local hymn = data.hymn
+    local mtt = data.mtt
+    local hasHymn = RA.InRoster(hymn)
+    local hasMtt = RA.InRoster(mtt)
+    if not hasHymn and not hasMtt then return nil end
+    local parts = {}
+    if hasHymn then table.insert(parts, "Hymn of Hope: " .. hymn) end
+    if hasMtt then table.insert(parts, "Mana Tide Totem: " .. mtt) end
+    return def.label .. ": " .. table.concat(parts, " / ")
+end
+
+function RA.FormatAssignment(def)
+    if def.combo then
+        return RA.FormatComboAssignment(def)
+    end
+    if def.multi then
+        return RA.FormatMultiAssignment(def)
+    end
+    local data = RA.GetData(def.key)
+    local assignee = data.player
+    if not RA.InRoster(assignee) then return nil end
+    local text = def.label .. ": " .. assignee
+    if def.target and RA.InRoster(data.target) then
+        text = text .. " -> " .. data.target
+    end
+    return text
+end
+
+function RA.MakeAnnouncement()
+    -- Build one chat line per assigned item so the report matches the
+    -- structured multi-line layout (one chat message per line in WotLK).
+    local messages = {}
+    local currentTab = RA.UI.currentTab
+
+    if currentTab == "ROSTER" then
+        local roster = RA.GetRoster()
+        local mt, ma, third = RA.GetRosterTanks(roster)
+        if mt and mt ~= "" then table.insert(messages, "Main Tank: " .. mt) end
+        if ma and ma ~= "" then table.insert(messages, "Main Assist: " .. ma) end
+        if third and third ~= "" then table.insert(messages, "Third Tank: " .. third) end
+        if #messages > 0 then
+            table.insert(messages, 1, "[RaidAssignments]")
+        end
+        return messages
+    end
+
+    if currentTab == "RS" then
+        local mt, ma, third = RA.GetRosterTanks(RA.GetRoster())
+        if mt and mt ~= "" and RA.IsReported("tank:RS:mt") then table.insert(messages, "Outside Main Tank: " .. mt) end
+        if ma and ma ~= "" and RA.IsReported("tank:RS:ma") then table.insert(messages, "Outside Adds Tank: " .. ma) end
+        if third and third ~= "" and RA.IsReported("tank:RS:third") then table.insert(messages, "Inside Tank: " .. third) end
+    elseif currentTab == "ICC" then
+        local mt, ma = RA.GetRosterTanks(RA.GetRoster())
+        if mt and mt ~= "" and RA.IsReported("tank:ICC:mt") then table.insert(messages, "Main Tank: " .. mt) end
+        if ma and ma ~= "" and RA.IsReported("tank:ICC:ma") then table.insert(messages, "Main Assist: " .. ma) end
+    end
+
+    local pugPanel = RA.UI.pugPanel
+    if currentTab == "PUG" and RA.IsReported("pug_loot") then
+        -- Read the box itself so the report always matches what is typed.
+        local boxText = pugPanel and pugPanel.edit and pugPanel.edit:GetText()
+        local loot = RA.Trim(boxText or RaidAssignmentsDB.lootRules or "")
+        if loot ~= "" then
+            -- A pipe starts an escape code in chat and makes SendChatMessage fail.
+            table.insert(messages, "Loot Rules: " .. (loot:gsub("|", "/")))
+        end
+    end
+
+    local announceRoster = RA.GetRoster()
+    RA.currentRosterSet = {}
+    for _, member in ipairs(announceRoster) do RA.currentRosterSet[member.name] = true end
+
+    if currentTab == "PUG" and RA.IsReported("pug_ms") and RA.MS.GetReportLines then
+        for _, line in ipairs(RA.MS.GetReportLines()) do
+            table.insert(messages, line)
+        end
+    end
+
+    for _, def in ipairs(RA.ExpandDefinitions(announceRoster)) do
+        if def.tab == currentTab and not def.empty and RA.IsReported(def.key) then
+            local line = RA.FormatAssignment(def)
+            if line then
+                table.insert(messages, line)
+            end
+        end
+    end
+
+    if #messages > 0 then
+        table.insert(messages, 1, "[RaidAssignments]")
+    end
+    return messages
+end
+
+-- Spam protection (part 1 + part 2):
+-- Part 1: 5-second shared cooldown between sends.
+-- Part 2: Sliding burst rate cap (max 4 sends per 30 seconds).
+RA.SEND_COOLDOWN = 5          -- seconds
+RA.LINE_WARNING_THRESHOLD = 10
+RA.MAX_SENDS_PER_WINDOW = 4
+RA.SEND_WINDOW_SECONDS = 30
+RA.RAID_WARNING_HEADER = "[Check Raid Assignments In Chat]"
+
+local recentSendTimes = {}
+local cooldownEndsAt = 0
+local cooldownButtons = {}
+local cooldownFrame = CreateFrame("Frame")
+cooldownFrame:Hide()
+
+local function PruneSendWindow(now)
+    local kept = {}
+    for _, t in ipairs(recentSendTimes) do
+        if (now - t) < RA.SEND_WINDOW_SECONDS then
+            table.insert(kept, t)
+        end
+    end
+    recentSendTimes = kept
+end
+
+function RA.BurstSpamBlocked()
+    local now = GetTime()
+    PruneSendWindow(now)
+    if #recentSendTimes >= RA.MAX_SENDS_PER_WINDOW then
+        local waitLeft = math.max(1, math.ceil(RA.SEND_WINDOW_SECONDS - (now - recentSendTimes[1])))
+        RA.Notice(string.format("Burst spam protection: max %d sends per %ds. Please wait %ds.", RA.MAX_SENDS_PER_WINDOW, RA.SEND_WINDOW_SECONDS, waitLeft))
+        RA.Log("DEBUG", "send blocked by burst rate limit (%ds left)", waitLeft)
+        return true
+    end
+    return false
+end
+
+function RA.RecordSendTimestamp()
+    local now = GetTime()
+    PruneSendWindow(now)
+    table.insert(recentSendTimes, now)
+end
+
+function RA.SendCooldownRemaining()
+    local r = cooldownEndsAt - GetTime()
+    return (r > 0) and r or 0
+end
+
+function RA.RegisterCooldownButton(button, label)
+    table.insert(cooldownButtons, { button = button, label = label })
+end
+
+cooldownFrame:SetScript("OnUpdate", function(self)
+    local r = RA.SendCooldownRemaining()
+    if r > 0 then
+        local text = "Wait " .. math.ceil(r) .. "s"
+        for _, e in ipairs(cooldownButtons) do
+            e.button:SetText(text)
+            e.button:Disable()
+        end
+    else
+        for _, e in ipairs(cooldownButtons) do
+            e.button:SetText(e.label)
+            if RA.IsReadOnlyMode() or (e.button == RA.UI.announceButton and RA.UI.currentTab == "ROSTER") then
+                e.button:Disable()
+            else
+                e.button:Enable()
+            end
+        end
+        self:Hide()
+    end
+end)
+
+function RA.StartSendCooldown()
+    cooldownEndsAt = GetTime() + RA.SEND_COOLDOWN
+    RA.RecordSendTimestamp()
+    cooldownFrame:Show()
+    cooldownFrame:GetScript("OnUpdate")(cooldownFrame)
+    RA.Log("DEBUG", "send cooldown started (%ds)", RA.SEND_COOLDOWN)
+end
+
+function RA.CooldownBlocked()
+    local r = RA.SendCooldownRemaining()
+    if r > 0 then
+        RA.Notice(string.format("Please wait %d more second(s) before sending again.", math.ceil(r)))
+        RA.Log("DEBUG", "send blocked by cooldown (%.1fs left)", r)
+        return true
+    end
+    if RA.BurstSpamBlocked() then
+        return true
+    end
+    return false
+end
+
+-- Work out where a report may be sent. In a raid, only the leader or an
+-- assistant may post (to /raid or /rw depending on the saved option);
+-- otherwise returns nil and the reason so the caller can print locally.
+function RA.ResolveChannel()
+    if GetNumRaidMembers() > 0 then
+        if RA.PlayerCanAnnounceInRaid() then
+            if RaidAssignmentsDB.channel == "RW" then
+                return "RAID_WARNING"
+            end
+            return "RAID"
+        end
+        return nil, "You are not raid leader or assistant (read-only mode)"
+    elseif GetNumPartyMembers() > 0 then
+        return "PARTY"
+    end
+    return nil, "You are not in a group"
+end
+
+-- Test mode and "cannot post" both end up in the local chat frame.
+function RA.Deliver(messages)
+    if RaidAssignmentsDB.testMode then
+        for _, message in ipairs(messages) do
+            DEFAULT_CHAT_FRAME:AddMessage("|cffffcc00[Test]|r " .. message)
+        end
+        RA.Log("INFO", "test mode: printed %d line(s) locally", #messages)
+        return
+    end
+
+    local channel, why = RA.ResolveChannel()
+    if not channel then
+        RA.Notice(why .. ", so the report is shown in your local chat only.")
+        for _, message in ipairs(messages) do
+            DEFAULT_CHAT_FRAME:AddMessage("|cff33ff99[Local]|r " .. message)
+        end
+        RA.Log("WARN", "not sent to group (%s); printed %d line(s) locally", why, #messages)
+        return
+    end
+
+    RA.Log("INFO", "sending %d line(s) to %s", #messages, channel)
+    for i, message in ipairs(messages) do
+        -- In /raid mode the "[RaidAssignments]" header still goes out as a raid
+        -- warning; the rest of the report goes to normal raid chat.
+        local lineChannel = channel
+        if channel == "RAID" and message == "[RaidAssignments]" then
+            lineChannel = "RAID_WARNING"
+            message = RA.RAID_WARNING_HEADER
+        end
+        local ok, err = pcall(SendChatMessage, message, lineChannel)
+        if ok then
+            RA.Log("DEBUG", "sent [%s] %s", lineChannel, message)
+        else
+            RA.Log("ERROR", "SendChatMessage failed on line %d (%s): %s", i, lineChannel, tostring(err))
+            RA.Notice("Failed to send line " .. i .. ": " .. tostring(err))
+            break
+        end
+    end
+end
+
+function RA.SendAnnouncements()
+    if RA.UI.currentTab == "ROSTER" then
+        RA.Notice("Announce assignments is not available on the Roster tab.")
+        return
+    end
+    if RA.IsReadOnlyMode() then
+        RA.Notice("Read-only mode: only raid leader or assistant can send reports to the raid.")
+        return
+    end
+    if RA.CooldownBlocked() then return end
+
+    local messages = RA.MakeAnnouncement()
+    RA.Log("INFO", "announce requested on tab %s: %d line(s)", tostring(RA.UI.currentTab), #messages)
+    if #messages == 0 then
+        RA.Notice("Nothing is assigned and selected on this tab, so there is nothing to announce.")
+        return
+    end
+    RA.StartSendCooldown()
+    RA.Deliver(messages)
+end
+
+function RA.PostLootRules()
+    if RA.IsReadOnlyMode() then
+        RA.Notice("Read-only mode: only raid leader or assistant can post loot rules to the raid.")
+        return
+    end
+    if RA.CooldownBlocked() then return end
+    local text = RA.Trim(RaidAssignmentsDB.lootRules or "")
+    if text == "" then
+        RA.Notice("Enter some loot rules first.")
+        return
+    end
+    -- A pipe starts an escape code in chat and makes SendChatMessage fail.
+    text = (text:gsub("|", "/"))
+    RA.Log("INFO", "post loot rules (%d chars)", #text)
+    RA.StartSendCooldown()
+    RA.Deliver({ "Loot Rules: " .. text })
+end
+
+function RA.PostBuffAssignments()
+    if RA.IsReadOnlyMode() then
+        RA.Notice("Read-only mode: only raid leader or assistant can post buff assignments to the raid.")
+        return
+    end
+    if RA.CooldownBlocked() then return end
+    local roster = RA.GetRoster()
+    RA.currentRosterSet = {}
+    for _, member in ipairs(roster) do RA.currentRosterSet[member.name] = true end
+    local parts = {}
+    for _, def in ipairs(RA.definitions) do
+        if def.tab == "PUG" then
+            local name = RA.GetData(def.key).player
+            if RA.InRoster(name) then
+                table.insert(parts, (def.label:gsub("^Blessing of ", "")) .. ": " .. name)
+            end
+        end
+    end
+    if #parts == 0 then
+        RA.Notice("Assign some Paladin buffs first.")
+        return
+    end
+    RA.Log("INFO", "post paladin buffs (%d assigned)", #parts)
+    RA.StartSendCooldown()
+    RA.Deliver({ "Paladin Buffs: " .. table.concat(parts, " / ") })
+end
+
+function RA.PostMSChanges()
+    if RA.IsReadOnlyMode() then
+        RA.Notice("Read-only mode: only raid leader or assistant can post MS changes to the raid.")
+        return
+    end
+    if RA.CooldownBlocked() then return end
+
+    local roster = RA.GetRoster()
+    RA.currentRosterSet = {}
+    for _, member in ipairs(roster) do RA.currentRosterSet[member.name] = true end
+
+    local lines = (RA.MS.GetReportLines and RA.MS.GetReportLines()) or {}
+    if #lines == 0 then
+        RA.Notice("No accepted MS changes in the current roster to post.")
+        return
+    end
+
+    RA.Log("INFO", "post MS changes (%d line(s))", #lines)
+    RA.StartSendCooldown()
+    RA.Deliver(lines)
+end

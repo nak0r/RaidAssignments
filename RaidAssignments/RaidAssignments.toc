@@ -1,8 +1,12 @@
 ## Interface: 30300
 ## Title: RaidAssignments
-## Notes: Raid assignment manager for WotLK 3.3.5a raids.
-## Author: ChatGPT
-## Version: 0.8.9
+## Notes: Standalone raid assignment manager for ICC (including Lich King) / Ruby Sanctum.
+## Author: RaidAssignments
+## Version: 0.9.0
 ## SavedVariables: RaidAssignmentsDB
 
+Core.lua
+Sync.lua
+MainSpec.lua
+Windows.lua
 RaidAssignments.lua

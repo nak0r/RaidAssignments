@@ -10,6 +10,7 @@ Standalone raid assignment manager for Wrath of the Lich King clients (Interface
   - [ICC](#icc)
   - [RS (Ruby Sanctum)](#rs-ruby-sanctum)
   - [Pug Tools](#pug-tools)
+- [Main spec changes](#main-spec-changes)
 - [Choosing what gets reported](#choosing-what-gets-reported)
 - [How assignments work](#how-assignments-work)
 - [Permissions, Sync & Peers](#permissions-sync--peers)
@@ -50,7 +51,15 @@ General raid cooldowns: **Innervate** (with recipient target), **Focus Magic** (
 - **Edit Loot Rules** text box with a **Post Loot Rules** button.
 - **Paladin Buffs**: one dropdown each for **Blessing of Kings**, **Blessing of Might**, **Blessing of Wisdom** and **Blessing of Sanctuary** (Paladins only), with a **Post Buff Assignments** button.
 - **Announce assignments** works on this tab and reports the configured paladin buffs.
-- A mock **Main Spec Changes** button (placeholder).
+- **MS change recorder:** **Request MS Changes** with a **Timer (sec)** box and an **Open MS Window** button. See [Main spec changes](#main-spec-changes).
+
+## Main spec changes
+1. On **Pug Tools**, set **Timer (sec)** and press **Request MS Changes** (raid leader/assistant only). `Post MS Changes in raid chat now!` is announced.
+2. For the timer length the addon watches `/raid`. A message with a standalone `MS` (any case) followed by the spec is recorded, e.g. `MS Frost`, `ms: Holy`, `my ms is now Resto`. The latest message from a player wins.
+3. The **Main Spec Changes** window shows the countdown and each detected raider (class color, left) with their spec (right), live.
+4. When the timer ends, `MS changes are closed.` is announced and the spec boxes become editable. Each row has an **X** button to clear that entry. Click **Accept Changes** to finalize; editing, clearing or detecting any change requires accepting again.
+5. Requesting again keeps the existing entries; new messages only add or edit entries. MS changes are only cleared when you join/leave a group or with **Clear this tab** (Pug Tools), **Clear all tabs** or a row's **X**.
+6. Accepted changes are posted by **Announce assignments** on Pug Tools (checkbox **Main Spec Changes**). `/ras ms` reopens the window.
 
 ## Choosing what gets reported
 - On the General, ICC, RS and Pug Tools tabs every option has a checkbox in front of it (assignment rows, the tank lines on ICC/RS, Loot Rules and the Paladin Buffs). Only checked options are included when you press **Announce assignments**, and the tooltip preview shows exactly those lines.
@@ -99,6 +108,7 @@ Click **Options** in the bottom-right row (or type `/ras options`) to open the *
 | `/ras`, `/raidassign`, `/raidassignments` | Open or close the window |
 | `/ras options` | Open or close the Options window |
 | `/ras peers [list]` | Open the Addon Peers window (or print peers to chat with `list`) |
+| `/ras ms` | Open the Main Spec Changes window |
 | `/ras sync` | Push assignments (leader/assist) or request sync (read-only) |
 | `/ras test` | Toggle test mode |
 | `/ras debug [on\|off\|echo]` | Control debug logging |

@@ -2,6 +2,19 @@
 
 All notable changes to RaidAssignments (WotLK 3.3.5a).
 
+## v0.9.0
+- **Tooltip background texture fixed**
+- **Pug Tools - MS change recorder:** The mock **Main Spec Changes** button is replaced by **Request MS Changes** with an adjustable **Timer (sec)** box (10-600, default 60, saved). Pressing it announces `Post MS Changes in raid chat now!` (to the chosen **Send to** channel), opens the **Main Spec Changes** window and listens to `/raid` for the timer length.
+- **Detection:** A raid message containing a standalone `MS` (any case) is recorded as that player's main spec change; the text after it is the spec (`MS Frost`, `ms: Holy`, `my ms is now Resto`). A player's latest message wins. Item links are stripped and specs are capped at 40 characters. The addon's own announcements are ignored.
+- **MS window:** Shows the countdown and one row per detected raider (class-colored name on the left, detected spec on the right), updating live. **Open MS Window** on Pug Tools (or `/ras ms`) reopens it.
+- **After the countdown:** `MS changes are closed.` is announced and the spec boxes become editable for the raid leader/assistant. **Accept Changes** finalizes the list; editing any entry requires clicking it again.
+- **Reporting:** Accepted changes are included in **Announce assignments** on Pug Tools (new **Main Spec Changes** checkbox), as `Main Spec Changes: Name: Spec / Name: Spec` split across lines at about 240 characters. Unaccepted changes and players who left are not reported. **Clear this tab** (Pug Tools) and **Clear all tabs** reset them.
+- **Repeat requests:** Starting another request keeps the existing entries; new messages only add to or edit them. Any added, changed, edited or cleared entry requires **Accept Changes** again (unchanged entries keep the list accepted).
+- **When MS changes are cleared:** Only when you join or leave a group, or with **Clear this tab** (Pug Tools), **Clear all tabs** or the per-row **X** button. Starting another request, closing the window or relogging never clears them. (Joining/leaving also cancels a running countdown; toggling test mode drops the mock session data without touching your saved accepted list.)
+- **Clear single entries:** Each row in the MS window has an **X** button that removes that raider's entry (after the countdown, leader/assistant only; requires accepting again).
+- **Test mode:** Starting a request simulates raid chat from mock players so the whole flow can be tried solo (nothing is sent to the raid).
+- **Main Spec Changes Window Layout (`MainSpec.lua`):** Increased `RaidAssignmentsMSFrame` height from `440` to `472` and adjusted the scroll frame bottom anchor from `60` to `88` so the **Add Raider** controls sit cleanly above the bottom action buttons.
+
 ## v0.8.9
 - **Mode tooltip:** The text under **Current Mode** is now a short reason: `Reason: Solo/Party`, `Reason: Raid leader/assist` or `Reason: NOT Raid leader/assist`. Test mode text is unchanged.
 - **Roster tab:** **Announce assignments** is now disabled and greyed out on this tab (its tooltip says it is not available there).
