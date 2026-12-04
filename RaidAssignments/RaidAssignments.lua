@@ -504,19 +504,22 @@ local function ScheduleSyncPush()
 end
 
 local MOCK_ROSTER = {
-    {name="Aegwynn", class="PALADIN"}, {name="Boulderfist", class="WARRIOR"},
-    {name="Cinder", class="MAGE"}, {name="Duskfall", class="PRIEST"},
-    {name="Emberlyn", class="DRUID"}, {name="Frostbyte", class="DEATHKNIGHT"},
-    {name="Glimmer", class="PALADIN"}, {name="Hawkeye", class="HUNTER"},
-    {name="Ironhide", class="WARRIOR"}, {name="Juniper", class="SHAMAN"},
-    {name="Kestrel", class="ROGUE"}, {name="Lumina", class="PRIEST"},
-    {name="Moonwhisper", class="DRUID"}, {name="Nightfall", class="WARLOCK"},
-    {name="Oakenshield", class="WARRIOR"}, {name="Pyrestorm", class="MAGE"},
-    {name="Quickstep", class="ROGUE"}, {name="Rime", class="DEATHKNIGHT"},
-    {name="Starcaller", class="SHAMAN"}, {name="Thorn", class="HUNTER"},
+    -- Ideal raid comp (25): 2 DK, 4 Paladin, 3 Priest, 2 Shaman, 4 Druid,
+    -- 2 Rogue, 2 Hunter, 3 Warrior, 3 Mage.
+    {name="Frostbyte", class="DEATHKNIGHT"}, {name="Rime", class="DEATHKNIGHT"},
+    {name="Aegwynn", class="PALADIN"}, {name="Glimmer", class="PALADIN"},
     {name="Uther", class="PALADIN"}, {name="Valoria", class="PALADIN"},
-    {name="Windrunner", class="HUNTER"}, {name="Xandria", class="PRIEST"},
-    {name="Ysera", class="DRUID"},
+    {name="Duskfall", class="PRIEST"}, {name="Lumina", class="PRIEST"},
+    {name="Xandria", class="PRIEST"},
+    {name="Juniper", class="SHAMAN"}, {name="Starcaller", class="SHAMAN"},
+    {name="Emberlyn", class="DRUID"}, {name="Moonwhisper", class="DRUID"},
+    {name="Thistle", class="DRUID"}, {name="Ysera", class="DRUID"},
+    {name="Kestrel", class="ROGUE"}, {name="Quickstep", class="ROGUE"},
+    {name="Hawkeye", class="HUNTER"}, {name="Thorn", class="HUNTER"},
+    {name="Boulderfist", class="WARRIOR"}, {name="Ironhide", class="WARRIOR"},
+    {name="Oakenshield", class="WARRIOR"},
+    {name="Arcanis", class="MAGE"}, {name="Cinder", class="MAGE"},
+    {name="Pyrestorm", class="MAGE"},
 }
 
 local TANK_CLASSES = { WARRIOR = true, PALADIN = true, DEATHKNIGHT = true, DRUID = true }
@@ -729,6 +732,7 @@ local definitions = {
     -- Dynamic entries: slot count = number of raiders of `class` in the roster,
     -- limited by `cap` (nil = uncapped). Slot 1 keeps the legacy saved key.
     { tab="GEN", title="General raid assignments", base="innervate", label="Innervate", dynamic=true, class="DRUID", cap=nil, target=true, classes={ DRUID = true } },
+    { tab="GEN", title="General raid assignments", base="focusmagic", label="Focus Magic", dynamic=true, class="MAGE", cap=nil, target=true, classes={ MAGE = true } },
     { tab="GEN", title="General raid assignments", base="aura", label="Aura Mastery", dynamic=true, class="PALADIN", cap=4, classes={ PALADIN = true } },
     { tab="GEN", title="General raid assignments", base="dsac", label="Divine Sacrifice", dynamic=true, class="PALADIN", cap=3, classes={ PALADIN = true } },
 
@@ -860,16 +864,16 @@ local function GetCurrentModeDetails()
         if PlayerCanAnnounceInRaid() then
             return "LEADER/ASSIST",
                 " |cff33ff99[LEADER/ASSIST]|r",
-                "You are in a raid and have raid leader or assistant rank, so you can edit assignments, push live sync updates, and announce to raid chat."
+                "Reason: Raid leader/assist"
         else
             return "READ-ONLY",
                 " |cffff5555[READ-ONLY]|r",
-                "You are in a raid without leader or assistant rank. Editing and announcing are locked while you automatically receive synced assignments from leaders/assistants."
+                "Reason: NOT Raid leader/assist"
         end
     else
         return "SOLO",
             " |cffaaaaaa[SOLO]|r",
-            "You are not in a raid (solo or in a 5-man party). You can edit assignments freely; in a party, announcements go to /party, otherwise they print to your local chat frame."
+            "Reason: Solo/Party"
     end
 end
 
@@ -998,6 +1002,7 @@ local currentTab = "ICC"
 local rows = {}
 local scrollChild
 local pugPanel
+local selectAllCheck, selectAllLabel
 
 -- Test mode uses its own assignment/tank tables so fake names never mix with
 -- (or overwrite) the real saved assignments.
@@ -1008,6 +1013,18 @@ local function GetAssignmentStore()
     end
     RaidAssignmentsDB.assignments = RaidAssignmentsDB.assignments or {}
     return RaidAssignmentsDB.assignments
+end
+
+-- Report selection: options are reported by default; unchecked ones are
+-- stored in RaidAssignmentsDB.reportOff[key] = true.
+local function IsReported(key)
+    local off = RaidAssignmentsDB and RaidAssignmentsDB.reportOff
+    return not (off and off[key])
+end
+
+local function SetReported(key, on)
+    RaidAssignmentsDB.reportOff = RaidAssignmentsDB.reportOff or {}
+    RaidAssignmentsDB.reportOff[key] = (not on) or nil
 end
 
 local function GetTankStore()
@@ -1066,7 +1083,7 @@ local function SeedTestData()
                 local priests = FilterRosterByClasses(roster, { PRIEST = true })
                 local shamans = FilterRosterByClasses(roster, { SHAMAN = true })
                 local entry = {}
-                if #priests > 0 then entry.hymn = Pick("hymn", priests) end
+                if #priests > 0 then entry.hymn = Pick("hymn_rs", priests) end
                 if #shamans > 0 then entry.mtt = Pick("mtt", shamans) end
                 if entry.hymn or entry.mtt then store[def.key] = entry end
             elseif def.multi then
@@ -1188,16 +1205,16 @@ local function MakeAnnouncement()
 
     if currentTab == "RS" then
         local mt, ma, third = GetRosterTanks(GetRoster())
-        if mt and mt ~= "" then table.insert(messages, "Outside Main Tank: " .. mt) end
-        if ma and ma ~= "" then table.insert(messages, "Outside Adds Tank: " .. ma) end
-        if third and third ~= "" then table.insert(messages, "Inside Tank: " .. third) end
+        if mt and mt ~= "" and IsReported("tank:RS:mt") then table.insert(messages, "Outside Main Tank: " .. mt) end
+        if ma and ma ~= "" and IsReported("tank:RS:ma") then table.insert(messages, "Outside Adds Tank: " .. ma) end
+        if third and third ~= "" and IsReported("tank:RS:third") then table.insert(messages, "Inside Tank: " .. third) end
     elseif currentTab == "ICC" then
         local mt, ma = GetRosterTanks(GetRoster())
-        if mt and mt ~= "" then table.insert(messages, "Main Tank: " .. mt) end
-        if ma and ma ~= "" then table.insert(messages, "Main Assist: " .. ma) end
+        if mt and mt ~= "" and IsReported("tank:ICC:mt") then table.insert(messages, "Main Tank: " .. mt) end
+        if ma and ma ~= "" and IsReported("tank:ICC:ma") then table.insert(messages, "Main Assist: " .. ma) end
     end
 
-    if currentTab == "PUG" then
+    if currentTab == "PUG" and IsReported("pug_loot") then
         -- Read the box itself so the report always matches what is typed.
         local boxText = pugPanel and pugPanel.edit and pugPanel.edit:GetText()
         local loot = Trim(boxText or RaidAssignmentsDB.lootRules or "")
@@ -1212,7 +1229,7 @@ local function MakeAnnouncement()
     for _, member in ipairs(announceRoster) do currentRosterSet[member.name] = true end
 
     for _, def in ipairs(ExpandDefinitions(announceRoster)) do
-        if def.tab == currentTab and not def.empty then
+        if def.tab == currentTab and not def.empty and IsReported(def.key) then
             local line = FormatAssignment(def)
             if line then
                 table.insert(messages, line)
@@ -1236,6 +1253,7 @@ local SEND_WINDOW_SECONDS = 30
 local recentSendTimes = {}
 local cooldownEndsAt = 0
 local cooldownButtons = {}
+local announce_ref -- set once the Announce button exists
 local cooldownFrame = CreateFrame("Frame")
 cooldownFrame:Hide()
 
@@ -1287,7 +1305,7 @@ cooldownFrame:SetScript("OnUpdate", function(self)
     else
         for _, e in ipairs(cooldownButtons) do
             e.button:SetText(e.label)
-            if IsReadOnlyMode() then
+            if IsReadOnlyMode() or (e.button == announce_ref and currentTab == "ROSTER") then
                 e.button:Disable()
             else
                 e.button:Enable()
@@ -1381,6 +1399,10 @@ local function Deliver(messages)
 end
 
 local function SendAnnouncements()
+    if currentTab == "ROSTER" then
+        Notice("Announce assignments is not available on the Roster tab.")
+        return
+    end
     if IsReadOnlyMode() then
         Notice("Read-only mode: only raid leader or assistant can send reports to the raid.")
         return
@@ -1390,7 +1412,7 @@ local function SendAnnouncements()
     local messages = MakeAnnouncement()
     Log("INFO", "announce requested on tab %s: %d line(s)", currentTab, #messages)
     if #messages == 0 then
-        Notice("Nothing has been assigned on this tab, so there is nothing to announce.")
+        Notice("Nothing is assigned and selected on this tab, so there is nothing to announce.")
         return
     end
     StartSendCooldown()
@@ -1527,6 +1549,43 @@ local function BuildRosterTab(roster, y)
     return y
 end
 
+-- Keys of every option currently shown on the active tab (filled by
+-- BuildRows); the "Select all" checkbox works on these.
+local reportKeys = {}
+
+local function RefreshSelectAll()
+    if not selectAllCheck then return end
+    local all = #reportKeys > 0
+    for _, k in ipairs(reportKeys) do
+        if not IsReported(k) then all = false break end
+    end
+    selectAllCheck:SetChecked(all)
+end
+
+-- Checkbox deciding whether one option is included in reports.
+local function MakeReportCheck(parent, key, readOnly, size)
+    local cb = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
+    cb:SetWidth(size or 22)
+    cb:SetHeight(size or 22)
+    cb:SetChecked(IsReported(key))
+    cb:SetScript("OnClick", function(self)
+        local on = self:GetChecked() and true or false
+        SetReported(key, on)
+        Log("DEBUG", "report %s = %s", key, on and "on" or "off")
+        RefreshSelectAll()
+    end)
+    cb:SetScript("OnEnter", function(self)
+        ShowAddonTooltip(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText("Include in report", 1, 1, 1)
+        GameTooltip:AddLine("Checked options are posted by Announce assignments.", nil, nil, nil, true)
+        GameTooltip:Show()
+        ApplySolidTooltipStyle(GameTooltip)
+    end)
+    cb:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    if readOnly then cb:Disable() end
+    return cb
+end
+
 local function BuildTankSummary(y, lines)
     -- Read-only view of the tanks chosen on the Roster tab (used by Ruby Sanctum).
     local section = scrollChild:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
@@ -1542,10 +1601,15 @@ local function BuildTankSummary(y, lines)
         rowFrame:SetWidth(620)
         rowFrame:SetHeight(18)
         local label = rowFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-        label:SetPoint("LEFT", 4, 0)
-        label:SetWidth(195)
+        label:SetPoint("LEFT", 26, 0)
+        label:SetWidth(175)
         label:SetJustifyH("LEFT")
         label:SetText(item[1])
+        if item[3] then
+            local cb = MakeReportCheck(rowFrame, item[3], IsReadOnlyMode(), 20)
+            cb:SetPoint("LEFT", 2, 0)
+            table.insert(reportKeys, item[3])
+        end
         local value = rowFrame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
         value:SetPoint("LEFT", label, "RIGHT", 6, 0)
         if item[2] and item[2] ~= "" then
@@ -1579,13 +1643,31 @@ local function BuildRows()
     UpdateHeaderStatus()
     if UpdateControlPermissions then UpdateControlPermissions() end
 
-    local y = -4
+    reportKeys = {}
+    local showSelect = (currentTab ~= "ROSTER")
+    if selectAllCheck then
+        if showSelect then
+            selectAllCheck:Show()
+            selectAllLabel:Show()
+            if readOnly then selectAllCheck:Disable() else selectAllCheck:Enable() end
+        else
+            selectAllCheck:Hide()
+            selectAllLabel:Hide()
+        end
+    end
+    local y = showSelect and -30 or -4
     if pugPanel then pugPanel:Hide() end
 
     if currentTab == "PUG" then
         if pugPanel then
             pugPanel.edit:SetText(RaidAssignmentsDB.lootRules or "")
             pugPanel.edit:SetCursorPosition(0)
+            for _, rc in ipairs(pugPanel.reportChecks) do
+                rc.cb:SetChecked(IsReported(rc.key))
+                if readOnly then rc.cb:Disable() else rc.cb:Enable() end
+                table.insert(reportKeys, rc.key)
+            end
+            RefreshSelectAll()
             local paladins = FilterRosterByClasses(roster, { PALADIN = true })
             for _, bd in ipairs(pugPanel.buffDropdowns) do
                 bd.dd:Refresh(GetData(bd.key).player, paladins, true, readOnly)
@@ -1604,7 +1686,7 @@ local function BuildRows()
             end
             pugPanel:Show()
         end
-        scrollChild:SetHeight(370)
+        scrollChild:SetHeight(400)
         return
     end
 
@@ -1617,15 +1699,15 @@ local function BuildRows()
     if currentTab == "RS" then
         local mt, ma, third = GetRosterTanks(roster)
         y = BuildTankSummary(y, {
-            { "Outside Main Tank", mt },
-            { "Outside Adds Tank", ma },
-            { "Inside Main Tank", third },
+            { "Outside Main Tank", mt, "tank:RS:mt" },
+            { "Outside Adds Tank", ma, "tank:RS:ma" },
+            { "Inside Main Tank", third, "tank:RS:third" },
         })
     elseif currentTab == "ICC" then
         local mt, ma = GetRosterTanks(roster)
         y = BuildTankSummary(y, {
-            { "Main Tank", mt },
-            { "Off Tank", ma },
+            { "Main Tank", mt, "tank:ICC:mt" },
+            { "Off Tank", ma, "tank:ICC:ma" },
         })
     end
 
@@ -1650,6 +1732,7 @@ local function BuildRows()
             end
             if visible then
                 anyVisible = true
+                table.insert(reportKeys, def.key)
                 if def.title ~= lastTitle then
                     if lastTitle then y = y - 6 end
                     local section = scrollChild:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
@@ -1669,10 +1752,12 @@ local function BuildRows()
                 rowFrame:SetWidth(620)
                 rowFrame:SetHeight(26)
                 local label = rowFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-                label:SetPoint("LEFT", 4, 0)
-                label:SetWidth(195)
+                label:SetPoint("LEFT", 26, 0)
+                label:SetWidth(175)
                 label:SetJustifyH("LEFT")
                 label:SetText(def.label)
+                local reportCB = MakeReportCheck(rowFrame, def.key, readOnly, 22)
+                reportCB:SetPoint("LEFT", 0, 0)
                 local data = GetData(def.key)
 
             if def.combo then
@@ -1758,6 +1843,7 @@ local function BuildRows()
         table.insert(rows, note)
         y = y - 18
     end
+    RefreshSelectAll()
     scrollChild:SetHeight(math.max(1, -y + 10))
 end
 
@@ -1803,11 +1889,37 @@ scrollChild:SetWidth(620)
 scrollChild:SetHeight(1)
 scroll:SetScrollChild(scrollChild)
 
+-- "Select all" for the report checkboxes of the active tab.
+selectAllCheck = CreateFrame("CheckButton", nil, scrollChild, "UICheckButtonTemplate")
+selectAllCheck:SetWidth(22)
+selectAllCheck:SetHeight(22)
+selectAllCheck:SetPoint("TOPLEFT", scrollChild, "TOPLEFT", 8, -3)
+selectAllLabel = scrollChild:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+selectAllLabel:SetPoint("LEFT", selectAllCheck, "RIGHT", 4, 0)
+selectAllLabel:SetText("Select all")
+selectAllCheck:SetScript("OnClick", function(self)
+    local on = self:GetChecked() and true or false
+    for _, k in ipairs(reportKeys) do SetReported(k, on) end
+    Log("DEBUG", "report select all (%s) = %s", tostring(currentTab), on and "on" or "off")
+    BuildRows()
+end)
+selectAllCheck:SetScript("OnEnter", function(self)
+    ShowAddonTooltip(self, "ANCHOR_RIGHT")
+    GameTooltip:SetText("Select all", 1, 1, 1)
+    GameTooltip:AddLine("Include or exclude every option on this tab when announcing.", nil, nil, nil, true)
+    GameTooltip:Show()
+    ApplySolidTooltipStyle(GameTooltip)
+end)
+selectAllCheck:SetScript("OnLeave", function() GameTooltip:Hide() end)
+selectAllCheck:Hide()
+selectAllLabel:Hide()
+
 -- Pug Tools panel: created once and shown only on the PUG tab.
 pugPanel = CreateFrame("Frame", nil, scrollChild)
-pugPanel:SetPoint("TOPLEFT", 0, 0)
+pugPanel:SetPoint("TOPLEFT", 0, -28)
 pugPanel:SetWidth(620)
 pugPanel:SetHeight(370)
+pugPanel.reportChecks = {}
 pugPanel:Hide()
 
 local lootHeading = pugPanel:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
@@ -1815,8 +1927,13 @@ lootHeading:SetPoint("TOPLEFT", 12, -4)
 lootHeading:SetText("Loot")
 
 local lootLabel = pugPanel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-lootLabel:SetPoint("TOPLEFT", 14, -62)
+lootLabel:SetPoint("TOPLEFT", 36, -62)
 lootLabel:SetText("Edit Loot Rules:")
+do
+    local cb = MakeReportCheck(pugPanel, "pug_loot", false, 22)
+    cb:SetPoint("TOPLEFT", 10, -58)
+    table.insert(pugPanel.reportChecks, { key = "pug_loot", cb = cb })
+end
 
 local lootEdit = CreateFrame("EditBox", "RaidAssignmentsLootRulesEdit", pugPanel, "InputBoxTemplate")
 lootEdit:SetPoint("TOPLEFT", 20, -82)
@@ -1861,8 +1978,8 @@ local buffY = -178
 for _, def in ipairs(definitions) do
     if def.tab == "PUG" then
         local label = pugPanel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-        label:SetPoint("TOPLEFT", 14, buffY - 4)
-        label:SetWidth(150)
+        label:SetPoint("TOPLEFT", 36, buffY - 4)
+        label:SetWidth(140)
         label:SetJustifyH("LEFT")
         label:SetText(def.label)
         local key = def.key
@@ -1871,7 +1988,10 @@ for _, def in ipairs(definitions) do
             Log("DEBUG", "pug buff %s = %s", key, tostring(value))
             ScheduleSyncPush()
         end)
-        dd:SetPoint("TOPLEFT", 150, buffY + 2)
+        dd:SetPoint("TOPLEFT", 176, buffY + 2)
+        local cb = MakeReportCheck(pugPanel, key, false, 22)
+        cb:SetPoint("TOPLEFT", 10, buffY)
+        table.insert(pugPanel.reportChecks, { key = key, cb = cb })
         table.insert(pugPanel.buffDropdowns, { key = key, dd = dd })
         buffY = buffY - 27
     end
@@ -1904,12 +2024,15 @@ end)
 mainSpec:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
 local announce = MakeButton(frame, "Announce assignments", 150, 26, SendAnnouncements)
+announce_ref = announce
 announce:SetPoint("BOTTOMLEFT", 18, 18)
 RegisterCooldownButton(announce, "Announce assignments")
 announce:SetScript("OnEnter", function(self)
     ShowAddonTooltip(self, "ANCHOR_TOP")
     GameTooltip:SetText("Announce assignments", 1, 1, 1)
-    if IsReadOnlyMode() then
+    if currentTab == "ROSTER" then
+        GameTooltip:AddLine("Not available on the Roster tab.", 1, 0.35, 0.35, true)
+    elseif IsReadOnlyMode() then
         GameTooltip:AddLine("Disabled in read-only mode. Only the raid leader or an assistant can edit or announce assignments in a raid.", 1, 0.35, 0.35, true)
     else
         local okPreview, preview = pcall(MakeAnnouncement)
@@ -1937,7 +2060,7 @@ announce:SetScript("OnEnter", function(self)
                 GameTooltip:AddLine("... and " .. (count - PREVIEW_MAX) .. " more", 0.6, 0.6, 0.6)
             end
         else
-            GameTooltip:AddLine("Nothing is assigned on this tab yet.", 0.7, 0.7, 0.7, true)
+            GameTooltip:AddLine("Nothing is assigned and selected on this tab.", 0.7, 0.7, 0.7, true)
         end
         if count > LINE_WARNING_THRESHOLD then
             GameTooltip:AddLine(" ")
@@ -2090,6 +2213,8 @@ channelButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
 UpdateControlPermissions = function()
     local readOnly = IsReadOnlyMode()
+    local rosterTab = (currentTab == "ROSTER")
+    if rosterTab then announce:Disable() end
     if readOnly then
         announce:Disable()
         clear:Disable()
@@ -2099,7 +2224,7 @@ UpdateControlPermissions = function()
         if pugPanel and pugPanel.buffPostButton then pugPanel.buffPostButton:Disable() end
     else
         if SendCooldownRemaining() <= 0 then
-            announce:Enable()
+            if not rosterTab then announce:Enable() end
             if pugPanel and pugPanel.postButton then pugPanel.postButton:Enable() end
             if pugPanel and pugPanel.buffPostButton then pugPanel.buffPostButton:Enable() end
         end

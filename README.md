@@ -10,6 +10,7 @@ Standalone raid assignment manager for Wrath of the Lich King clients (Interface
   - [ICC](#icc)
   - [RS (Ruby Sanctum)](#rs-ruby-sanctum)
   - [Pug Tools](#pug-tools)
+- [Choosing what gets reported](#choosing-what-gets-reported)
 - [How assignments work](#how-assignments-work)
 - [Permissions, Sync & Peers](#permissions-sync--peers)
 - [Announcing](#announcing)
@@ -28,11 +29,12 @@ Standalone raid assignment manager for Wrath of the Lich King clients (Interface
 ### Roster
 - **Main Tank**, **Main Assist** and **Third Tank** dropdowns, limited to tank-capable classes (Warrior, Paladin, Death Knight, Druid). Main Tank and Main Assist follow `/mt` (`MAINTANK`) and `/ma` (`MAINASSIST`) and can be overridden manually.
 - **Healers**: 6 dropdowns (Priest, Paladin, Druid, Shaman). Not used for anything yet.
+- **Announce assignments** is disabled on this tab.
 - **Clear this tab** resets the tab's picks after a confirmation. It does not reset tanks assigned via `/mt` and `/ma`.
 - **Clear all tabs** (next to **Clear this tab**) resets every tab and the loot rules after a confirmation warning.
 
 ### General
-General raid cooldowns: **Innervate** (with recipient target), **Aura Mastery** and **Divine Sacrifice**.
+General raid cooldowns: **Innervate** (with recipient target), **Focus Magic** (Mage, with recipient target), **Aura Mastery** and **Divine Sacrifice**.
 
 ### ICC
 - Main Tank and Off Tank (from Roster Main Assist), shown read-only from the Roster tab and included in the announcement.
@@ -50,6 +52,11 @@ General raid cooldowns: **Innervate** (with recipient target), **Aura Mastery** 
 - **Announce assignments** works on this tab and reports the configured paladin buffs.
 - A mock **Main Spec Changes** button (placeholder).
 
+## Choosing what gets reported
+- On the General, ICC, RS and Pug Tools tabs every option has a checkbox in front of it (assignment rows, the tank lines on ICC/RS, Loot Rules and the Paladin Buffs). Only checked options are included when you press **Announce assignments**, and the tooltip preview shows exactly those lines.
+- The **Select all** checkbox above the options checks or clears every option on the current tab.
+- Everything is checked by default and the selection is saved. The checkboxes are disabled in read-only mode. **Post Loot Rules** and **Post Buff Assignments** always post what their button says.
+
 ## How assignments work
 - Dropdowns list the current group/raid roster, sorted by class and then name, with names in class colors.
 - Each assignment dropdown only shows classes that can perform the spell or role. Target dropdowns show the full roster.
@@ -58,6 +65,7 @@ General raid cooldowns: **Innervate** (with recipient target), **Aura Mastery** 
   | Assignment | Class | Max slots |
   |---|---|---|
   | Innervate | Druid | uncapped |
+  | Focus Magic | Mage | uncapped |
   | Aura Mastery | Paladin | 4 |
   | Divine Sacrifice | Paladin | 3 |
   | Hymn of Hope | Priest | 3 |
@@ -68,7 +76,7 @@ General raid cooldowns: **Innervate** (with recipient target), **Aura Mastery** 
 - Assignments are saved in `RaidAssignmentsDB`.
 
 ## Permissions, Sync & Peers
-- **Mode indicator & read-only mode:** The title bar displays your current mode (`[SOLO]`, `[LEADER/ASSIST]`, `[READ-ONLY]`, or `[TEST MODE]`) — hover over it for a breakdown of all modes and why your current mode is active. When in a raid, only the raid leader or an assistant (`[LEADER/ASSIST]`) can edit assignments, change the announcement channel, clear tabs, or announce to chat. Other raid members see `[READ-ONLY]` and automatically receive live assignment updates pushed by leaders/assistants.
+- **Mode indicator & read-only mode:** The title bar displays your current mode (`[SOLO]`, `[LEADER/ASSIST]`, `[READ-ONLY]`, or `[TEST MODE]`) — hover over it for a short reason for your current mode and a list of all modes. When in a raid, only the raid leader or an assistant (`[LEADER/ASSIST]`) can edit assignments, change the announcement channel, clear tabs, or announce to chat. Other raid members see `[READ-ONLY]` and automatically receive live assignment updates pushed by leaders/assistants.
 - **Addon Peers:** The main window header displays the total count of `RaidAssignments` users in your current party/raid (including yourself) — hover over it to see peers and their addon versions. Open **Options** (`RaidAssignments Options`) to access the **Peers** window or type `/ras peers`. Click **Ping Peers** (5-second cooldown) to refresh. Use `/ras peers list` to print detected peers to chat.
 
 ## Announcing
@@ -79,7 +87,7 @@ General raid cooldowns: **Innervate** (with recipient target), **Aura Mastery** 
 
 ## Options, Test mode & Debug logging
 Click **Options** in the bottom-right row (or type `/ras options`) to open the **RaidAssignments Options** window containing:
-- **Test mode** (or `/ras test`): Loads a built-in 25-player mock roster and fills every field with fake picks, even when solo. Reports and loot rules print to your local chat frame instead of being sent. Uses separate storage, so your real assignments and tanks are never touched. Always off after logging in.
+- **Test mode** (or `/ras test`): Loads a built-in 25-player mock roster (2 DK, 4 Paladin, 3 Priest, 2 Shaman, 4 Druid, 2 Rogue, 2 Hunter, 3 Warrior, 3 Mage) and fills every field with fake picks, even when solo. Reports and loot rules print to your local chat frame instead of being sent. Uses separate storage, so your real assignments and tanks are never touched. Always off after logging in.
 - **Debug logging** (or `/ras debug [on|off|echo]`): Records tab changes, dropdown selections, roster changes, test mode toggles, announcement attempts, sync events, and every line sent. Errors are always recorded. `echo` also prints each line to the chat frame.
 - **Log** (or `/ras log`): Opens the scrollable, copyable debug log viewer (keeps the last 300 lines across sessions). `/ras log clear` empties it.
 - **Peers** (or `/ras peers`): Opens the Addon Peers window listing detected peers and their versions.

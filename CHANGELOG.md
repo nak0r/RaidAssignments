@@ -2,6 +2,13 @@
 
 All notable changes to RaidAssignments (WotLK 3.3.5a).
 
+## v0.8.9
+- **Mode tooltip:** The text under **Current Mode** is now a short reason: `Reason: Solo/Party`, `Reason: Raid leader/assist` or `Reason: NOT Raid leader/assist`. Test mode text is unchanged.
+- **Roster tab:** **Announce assignments** is now disabled and greyed out on this tab (its tooltip says it is not available there).
+- **General - Focus Magic:** New **Focus Magic** assignment (Mage only) with a **Target** dropdown. One row per Mage in the raid (uncapped), hidden when the raid has no Mage. Saved, synced, announced (`Focus Magic: Name -> Target`), filled in test mode and cleared like the other General entries.
+- **Selectable report options:** The **General**, **ICC**, **RS** and **Pug Tools** tabs now have a checkbox in front of every option (assignment rows, the tank lines on ICC/RS, **Loot Rules** and the four **Paladin Buffs**). Only checked options are posted by **Announce assignments**, and the tooltip preview shows exactly the selected lines. A **Select all** checkbox above the options checks or clears every option on the tab. Everything is checked by default, the choice is saved, and the checkboxes are disabled in read-only mode. **Post Loot Rules** and **Post Buff Assignments** are explicit buttons and ignore the checkboxes.
+- **Test mode roster:** The mock roster is now an ideal 25-player raid: 2 Death Knights, 4 Paladins, 3 Priests, 2 Shamans, 4 Druids, 2 Rogues, 2 Hunters, 3 Warriors and 3 Mages. The RS **Inside** / **Outside Mana Combo** rows now each get their own Priest and Shaman.
+
 ## v0.8.8
 - **Pug Tools - Announce preview:** The announce text (and tooltip preview) now reads the loot rules straight from the **Edit Loot Rules** box, so the preview always shows what is typed there.
 - **Test mode:** The two **Dispel/Hand of Freedom** boxes, **Outside Dispel Main** / **Backup** and the four **Paladin Buffs** dropdowns now each get different players.
