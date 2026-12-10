@@ -22,11 +22,29 @@ RA.defaults = {
     testMode = false,
     lootRules = "",
     msDuration = 60,    -- seconds to listen for MS changes
+    msFinalizeSeconds = 180, -- MS list is finalized this long after it is accepted
+    lootChanger = {     -- Pug Tools > Loot Changer (local settings, not synced)
+        masterEnabled = false, -- swap to Master Looter after boss combat starts
+        masterLooter = "",     -- preconfigured master looter (character name)
+        masterDelay = 3,       -- seconds after boss combat starts
+        groupEnabled = false,  -- swap back to Group Loot after boss combat ends
+        groupDelay = 10,       -- seconds after boss combat ends
+        masterThreshold = 0,   -- loot threshold after swapping to master (0 = don't change, 2 Uncommon, 3 Rare, 4 Epic)
+        groupThreshold = 0,    -- loot threshold after swapping to group (0 = don't change)
+        autoLoot = false,      -- master looter auto loots boss loot
+        autoLootQuality = { q0 = true, q1 = true, q2 = true, q3 = true, q4 = true }, -- Poor..Epic; false = leave in window
+        autoLootBlacklist = {}, -- [itemID] = { name =, quality = }: never auto loot these (seeded once, see blacklistSeeded)
+        blacklistSeeded = false, -- default blacklist items were added (so removing them sticks)
+        instances = { icc = false, rs = false, uld = false, naxx = false }, -- none ticked = any raid
+    },
     msFinal = { accepted = false, list = {} },
     channel = "RAID",   -- "RAID" (/raid) or "RW" (/rw raid warning)
-    debug = false,
+    debug = true,
     debugEcho = false,  -- also echo every debug line to the chat frame
     debugLog = {},
+    windowPos = {},
+    wasInGroup = false, -- in a group when last logged out (tells a relog from a new group)     -- saved window positions: [key] = { point, relPoint, x, y }
+    pallyPowerAutoSync = false, -- automatically push Paladin Buffs to PallyPower on change
 }
 
 function RA.CopyDefaults(src, dst)
@@ -39,6 +57,40 @@ function RA.CopyDefaults(src, dst)
         end
     end
     return dst
+end
+
+-- Window position persistence ------------------------------------------
+-- Positions are stored relative to UIParent. Call SaveWindowPos from a
+-- frame's OnDragStop and RestoreWindowPos once the frame exists (and, for
+-- frames created at file load, again after ADDON_LOADED).
+function RA.SaveWindowPos(f, key)
+    if not f or not key or not RaidAssignmentsDB then return end
+    local point, _, relPoint, x, y = f:GetPoint(1)
+    if not point then return end
+    if type(RaidAssignmentsDB.windowPos) ~= "table" then
+        RaidAssignmentsDB.windowPos = {}
+    end
+    RaidAssignmentsDB.windowPos[key] = {
+        point = point,
+        relPoint = relPoint or point,
+        x = x or 0,
+        y = y or 0,
+    }
+end
+
+function RA.RestoreWindowPos(f, key)
+    local all = RaidAssignmentsDB and RaidAssignmentsDB.windowPos
+    local pos = type(all) == "table" and all[key] or nil
+    if not f or type(pos) ~= "table" or type(pos.point) ~= "string"
+        or not tonumber(pos.x) or not tonumber(pos.y) then
+        return false
+    end
+    local relPoint = type(pos.relPoint) == "string" and pos.relPoint or pos.point
+    f:ClearAllPoints()
+    f:SetPoint(pos.point, UIParent, relPoint, tonumber(pos.x), tonumber(pos.y))
+    -- Keep a restored window reachable if the screen size changed.
+    f:SetClampedToScreen(true)
+    return true
 end
 
 function RA.Trim(s)
@@ -63,7 +115,10 @@ RA.logHook = nil -- set by the log window so it can refresh live
 function RA.Log(level, fmt, ...)
     local db = RaidAssignmentsDB
     if not db then return end
-    if not db.debug and level ~= "ERROR" then return end
+    -- WARN (rejected/incomplete syncs, failed sends) and NOTE (state-changing
+    -- events such as an applied sync) are always kept in the ring buffer, even
+    -- with debug off, so a bug report's /ras log shows what happened to the data.
+    if not db.debug and level ~= "ERROR" and level ~= "WARN" and level ~= "NOTE" then return end
     local args = {}
     for i = 1, select("#", ...) do args[i] = tostring((select(i, ...))) end
     local ok, msg = pcall(string.format, fmt, unpack(args))
@@ -296,16 +351,79 @@ function RA.PlayerCanAnnounceInRaid()
     return false
 end
 
+-- Our own raid rank: 2 = leader, 1 = assistant, 0 = member, nil = not in a raid.
+function RA.PlayerRank()
+    local me = RA.StripRealm(UnitName("player"))
+    for i = 1, GetNumRaidMembers() do
+        local name, rank = GetRaidRosterInfo(i)
+        if name and RA.StripRealm(name) == me then
+            return rank or 0
+        end
+    end
+    return nil
+end
+
+-- True only for the raid leader (rank 2); assistants are rank 1.
+function RA.PlayerIsRaidLeader()
+    return (RA.PlayerRank() or 0) >= 2
+end
+
+-- True only for a raid assistant (rank 1); the leader (rank 2) is not an assistant.
+function RA.PlayerIsRaidAssist()
+    return RA.PlayerRank() == 1
+end
+
+-- Mode of a raid rank, using the same keys as the title-bar indicator:
+-- "LEADER" (2), "ASSIST" (1), "READ-ONLY" (0), "NO RAID" (nil).
+function RA.ModeFromRank(rank)
+    if rank == nil then return "NO RAID" end
+    if rank >= 2 then return "LEADER" end
+    if rank >= 1 then return "ASSIST" end
+    return "READ-ONLY"
+end
+
+-- Our own mode: "TEST MODE", "LEADER", "ASSIST", "READ-ONLY" or "NO RAID".
+function RA.GetModeKey()
+    if RaidAssignmentsDB and RaidAssignmentsDB.testMode then return "TEST MODE" end
+    if not RA.InRaid() then return "NO RAID" end
+    return RA.ModeFromRank(RA.PlayerRank())
+end
+
+-- RaidAssignments only works in raid groups (or in test mode). Outside a raid
+-- (solo or in a party) it is inactive: every control is disabled.
+function RA.InRaid()
+    return (GetNumRaidMembers() or 0) > 0
+end
+
+function RA.IsActive()
+    return ((RaidAssignmentsDB and RaidAssignmentsDB.testMode) or RA.InRaid()) and true or false
+end
+
 -- Read-only mode: in a raid, only raid leader (rank 2) or assistant (rank 1)
--- can change values or send reports to the raid.
+-- can change values or send reports to the raid. Outside a raid (and outside
+-- test mode) everything is disabled, which is treated the same way.
 function RA.IsReadOnlyMode()
     if RaidAssignmentsDB and RaidAssignmentsDB.testMode then
         return false
     end
-    if GetNumRaidMembers() and GetNumRaidMembers() > 0 then
+    if RA.InRaid() then
         return not RA.PlayerCanAnnounceInRaid()
     end
-    return false
+    return true
+end
+
+-- Wording for "you can't do that": read-only raid member vs. not in a raid.
+function RA.ReadOnlyNotice(what)
+    if RA.IsActive() then
+        RA.Notice("Read-only mode: " .. what)
+    else
+        RA.Notice("RaidAssignments only works in raid groups: join a raid to use it.")
+    end
+end
+
+function RA.DisabledReason()
+    if RA.IsActive() then return "Disabled in read-only mode." end
+    return "Join a raid to use RaidAssignments."
 end
 
 RA.MOCK_ROSTER = {
@@ -330,9 +448,11 @@ RA.MOCK_ROSTER = {
 RA.TANK_CLASSES = { WARRIOR = true, PALADIN = true, DEATHKNIGHT = true, DRUID = true }
 RA.DISPEL_CLASSES = { PRIEST = true, PALADIN = true, SHAMAN = true, DRUID = true, MAGE = true }
 RA.MANA_COMBO_CLASSES = { PRIEST = true, SHAMAN = true }
+RA.MANA_USER_CLASSES = { PALADIN = true, DRUID = true, SHAMAN = true, PRIEST = true, WARLOCK = true, MAGE = true, HUNTER = true }  -- Innervate targets
 RA.HEALER_CLASSES = { PRIEST = true, PALADIN = true, DRUID = true, SHAMAN = true }
 RA.MAX_HEALERS = 6
 RA.RAGING_SPIRITS_CLASSES = { ROGUE = true, HUNTER = true }
+RA.DIVINE_INTERVENTION_TARGETS = { ROGUE = true, DRUID = true }  -- Rogue / feral cat
 
 function RA.SortRosterByClassThenName(roster)
     table.sort(roster, function(a, b)
@@ -360,14 +480,6 @@ function RA.GetRoster()
             if name then
                 name = RA.StripRealm(name)
                 table.insert(roster, { name = name, class = class })
-            end
-        end
-    elseif GetNumPartyMembers() and GetNumPartyMembers() > 0 then
-        table.insert(roster, { name = RA.StripRealm(UnitName("player")), class = select(2, UnitClass("player")) })
-        for i = 1, GetNumPartyMembers() do
-            local unit = "party" .. i
-            if UnitExists(unit) then
-                table.insert(roster, { name = RA.StripRealm(UnitName(unit)), class = select(2, UnitClass(unit)) })
             end
         end
     elseif UnitName("player") then
@@ -470,6 +582,27 @@ function RA.ColoredNameText(name, class)
 end
 
 local dropdownCounter = 0
+
+-- Re-initializing a dropdown while its menu is open closes the menu, so a
+-- periodic refresh (MS window timer, roster updates) made menus vanish before
+-- a pick. Refreshes for an open dropdown are held and applied when it closes.
+local pendingDropdownRefresh = {} -- [dropdown] = { args... }
+
+local function DropdownMenuIsOpen(dd)
+    if not (DropDownList1 and DropDownList1:IsShown()) then return false end
+    local open = UIDROPDOWNMENU_OPEN_MENU
+    return open == dd or (type(open) == "string" and open == dd:GetName())
+end
+
+if DropDownList1 then
+    DropDownList1:HookScript("OnHide", function()
+        for dd, args in pairs(pendingDropdownRefresh) do
+            pendingDropdownRefresh[dd] = nil
+            dd:Refresh(unpack(args, 1, 4))
+        end
+    end)
+end
+
 function RA.MakeDropdown(parent, width, onChanged)
     width = RA.NameDropdownWidth()
     -- UIDropDownMenuTemplate in WoW 3.3.5a derives child-region names from
@@ -480,6 +613,11 @@ function RA.MakeDropdown(parent, width, onChanged)
     UIDropDownMenu_SetText(dd, "— unassigned —")
     dd.value = nil
     dd.Refresh = function(self, selected, roster, includeNone, readOnly)
+        if DropdownMenuIsOpen(self) then
+            pendingDropdownRefresh[self] = { selected, roster, includeNone, readOnly }
+            return
+        end
+        pendingDropdownRefresh[self] = nil
         UIDropDownMenu_Initialize(self, function(frame, level)
             if readOnly then return end
             if includeNone then
@@ -488,7 +626,7 @@ function RA.MakeDropdown(parent, width, onChanged)
                 info.value = nil
                 info.func = function()
                     if RA.IsReadOnlyMode() then
-                        RA.Notice("Read-only mode: only raid leader or assistant can change assignments.")
+                        RA.ReadOnlyNotice("only raid leader or assistant can change assignments.")
                         return
                     end
                     self.value = nil
@@ -508,7 +646,7 @@ function RA.MakeDropdown(parent, width, onChanged)
                 info.value = member.name
                 info.func = function()
                     if RA.IsReadOnlyMode() then
-                        RA.Notice("Read-only mode: only raid leader or assistant can change assignments.")
+                        RA.ReadOnlyNotice("only raid leader or assistant can change assignments.")
                         return
                     end
                     self.value = member.name
@@ -518,11 +656,28 @@ function RA.MakeDropdown(parent, width, onChanged)
                 UIDropDownMenu_AddButton(info, level)
             end
         end)
-        self.value = selected
-        local selectedClass
+        local selectedClass, listed
         for _, member in ipairs(roster or {}) do
-            if member.name == selected then selectedClass = member.class break end
+            if member.name == selected then selectedClass, listed = member.class, true break end
         end
+        -- A saved pick naming someone who is not in the group (or any pick while
+        -- not in a group) is kept in the data but shown as unassigned; it returns
+        -- if that player is in the group again. Choice lists without classes
+        -- (e.g. Aura types) are not player picks and are always shown.
+        if selected then
+            if listed then
+                if selectedClass and not RA.HasGroup() then selected = nil end
+            else
+                local inGroup = false
+                if RA.HasGroup() then
+                    for _, member in ipairs(RA.GetRoster()) do
+                        if member.name == selected then inGroup = true break end
+                    end
+                end
+                if not inGroup then selected = nil end
+            end
+        end
+        self.value = selected
         UIDropDownMenu_SetText(self, RA.ColoredNameText(selected, selectedClass))
         if readOnly then
             UIDropDownMenu_DisableDropDown(self)
@@ -533,16 +688,76 @@ function RA.MakeDropdown(parent, width, onChanged)
     return dd
 end
 
+-- Shared width of the "Target" / "Aura" labels so those dropdowns line up.
+RA.TARGET_LABEL_WIDTH = 40
+
+-- Aura Mastery types (which resistance aura the Paladin runs with it).
+RA.AURA_TYPES = { "Shadow", "Fire", "Frost" }
+
+-- Dropdown entries for the aura type (no class, so they are not colored).
+function RA.AuraTypeChoices()
+    local out = {}
+    for _, name in ipairs(RA.AURA_TYPES) do table.insert(out, { name = name }) end
+    return out
+end
+
+function RA.IsAuraType(value)
+    for _, name in ipairs(RA.AURA_TYPES) do
+        if name == value then return true end
+    end
+    return false
+end
+
+-- Report groups: each one can be posted on its own with a button on the tab.
+--   encounter = ICC encounter (header with Post button + "Select encounter" under it)
+--   section   = RS section (header with Post button + "Select section" under it)
+--   reportName= text of the "[RaidAssignments] ..." line (default: label)
+--   spell     = one spell on the General tab (button on its first row)
+--   parent    = also included when the parent group is posted
+--   header    = send a "[RaidAssignments] <label>" line before the lines
+--   tanks     = also includes the tank lines (true = ICC, "RS" = Ruby Sanctum)
+RA.GROUPS = {
+    icc_tanks     = { tab="ICC", label="ICC Tanks", postText="Post Tanks", header=true, tanks=true },
+    ldw           = { tab="ICC", label="Lady Deathwhisper", postText="Post Lady Deathwhisper", header=true, encounter=true },
+    vd            = { tab="ICC", label="Valithria Dreamwalker", postText="Post Valithria", header=true, encounter=true },
+    lk            = { tab="ICC", label="Lich King", postText="Post Lich King", header=true, encounter=true },
+    rs_tanks      = { tab="RS", label="RS Tanks", postText="Post Tanks", header=true, tanks="RS" },
+    rs_disp       = { tab="RS", label="Dispellers", postText="Post Dispellers", header=true, section=true, reportName="RS: Dispellers" },
+    rs_pal        = { tab="RS", label="Paladin Buffs", postText="Post Paladin Buffs", header=true, section=true, reportName="RS: Paladin Buffs" },
+    rs_mana       = { tab="RS", label="Mana Combos", postText="Post Mana Combos", header=true, section=true, reportName="RS: Mana Combos" },
+    gen_all       = { tab="GEN", label="General Assignments", postText="Post General Assignments", header=true },
+    gen_innervate = { tab="GEN", label="Innervate", postText="Post Innervate", spell=true, parent="gen_all" },
+    gen_focus     = { tab="GEN", label="Focus Magic", postText="Post Focus Magic", spell=true, parent="gen_all" },
+    gen_aura      = { tab="GEN", label="Aura Mastery", postText="Post Aura Mastery", spell=true, parent="gen_all" },
+    gen_dsac      = { tab="GEN", label="Divine Sacrifice", postText="Post Div. Sacrifice", spell=true, parent="gen_all" },
+}
+
 RA.definitions = {
+    -- Paladin Buffs (General tab, shown first). Keys keep the old "pug_buff_"
+    -- prefix so saved assignments survive the move.
+    { tab="GEN", title="Paladin Buffs", key="pug_buff_kings", label="Blessing of Kings", classes={ PALADIN = true } },
+    { tab="GEN", title="Paladin Buffs", key="pug_buff_might", label="Blessing of Might", classes={ PALADIN = true } },
+    { tab="GEN", title="Paladin Buffs", key="pug_buff_wisdom", label="Blessing of Wisdom", classes={ PALADIN = true } },
+    { tab="GEN", title="Paladin Buffs", key="pug_buff_sanctuary", label="Blessing of Sanctuary", classes={ PALADIN = true } },
+
     -- Dynamic entries: slot count = number of raiders of `class` in the roster,
     -- limited by `cap` (nil = uncapped). Slot 1 keeps the legacy saved key.
-    { tab="GEN", title="General raid assignments", base="innervate", label="Innervate", dynamic=true, class="DRUID", cap=nil, target=true, classes={ DRUID = true } },
-    { tab="GEN", title="General raid assignments", base="focusmagic", label="Focus Magic", dynamic=true, class="MAGE", cap=nil, target=true, classes={ MAGE = true } },
-    { tab="GEN", title="General raid assignments", base="aura", label="Aura Mastery", dynamic=true, class="PALADIN", cap=4, classes={ PALADIN = true } },
-    { tab="GEN", title="General raid assignments", base="dsac", label="Divine Sacrifice", dynamic=true, class="PALADIN", cap=3, classes={ PALADIN = true } },
+    { tab="GEN", group="gen_innervate", title="General raid assignments", base="innervate", label="Innervate", dynamic=true, class="DRUID", cap=nil, target=true, targetClasses=RA.MANA_USER_CLASSES, classes={ DRUID = true } },
+    { tab="GEN", group="gen_focus", title="General raid assignments", base="focusmagic", label="Focus Magic", dynamic=true, class="MAGE", cap=nil, target=true, classes={ MAGE = true } },
+    { tab="GEN", group="gen_aura", title="General raid assignments", base="aura", label="Aura Mastery", dynamic=true, class="PALADIN", cap=4, atype=true, classes={ PALADIN = true } },
+    { tab="GEN", group="gen_dsac", title="General raid assignments", base="dsac", label="Divine Sacrifice", dynamic=true, class="PALADIN", cap=3, classes={ PALADIN = true } },
+
+    -- Lady Deathwhisper. Divine Intervention targets are limited by class only
+    -- (the roster has no spec info), so "Rogue / feral cat" lists every Rogue
+    -- and Druid. Tricks of the Trade targets come from the full roster.
+    { tab="ICC", group="ldw", title="Lady Deathwhisper", base="divint", label="Divine Intervention", dynamic=true, class="PALADIN", cap=4, target=true, targetClasses=RA.DIVINE_INTERVENTION_TARGETS, classes={ PALADIN = true } },
+    { tab="ICC", group="ldw", title="Lady Deathwhisper", base="tricks", label="Tricks of the Trade at Start", dynamic=true, class="ROGUE", cap=nil, target=true, classes={ ROGUE = true } },
+
+    -- Valithria Dreamwalker
+    { tab="ICC", group="vd", title="Valithria Dreamwalker", base="focusmagic_vd", label="Focus Magic", dynamic=true, class="MAGE", cap=nil, target=true, targetClasses=RA.HEALER_CLASSES, classes={ MAGE = true } },
 
     {
-        tab="ICC",
+        tab="ICC", group="lk",
         title="Lich King - Raging Spirits",
         key="rs_odd",
         label="Raging Spirits (1,3)",
@@ -551,7 +766,7 @@ RA.definitions = {
         classes=RA.RAGING_SPIRITS_CLASSES,
     },
     {
-        tab="ICC",
+        tab="ICC", group="lk",
         title="Lich King - Raging Spirits",
         key="rs_even",
         label="Raging Spirits (2,4)",
@@ -559,26 +774,79 @@ RA.definitions = {
         slots={ "raider3", "raider4" },
         classes=RA.RAGING_SPIRITS_CLASSES,
     },
-    { tab="ICC", title="Lich King - Transition Phase 1", key="hymn_p1", label="Hymn of Hope", classes={ PRIEST = true } },
-    { tab="ICC", title="Lich King - Valkyr Stuns", base="holywrath", label="Holy Wrath", dynamic=true, class="PALADIN", cap=4, classes={ PALADIN = true } },
-    { tab="ICC", title="Lich King - Transition Phase 2", key="hymn_p2", label="Hymn of Hope", classes={ PRIEST = true } },
-    { tab="ICC", title="Lich King - End of transition", base="salvation", label="Hand of Salvation", dynamic=true, class="PALADIN", cap=5, target=true, classes={ PALADIN = true } },
+    { tab="ICC", group="lk", title="Lich King - Transition Phase 1", key="hymn_p1", label="Hymn of Hope", reportLabel="Hymn of Hope Phase 1", classes={ PRIEST = true } },
+    { tab="ICC", group="lk", title="Lich King - Valkyr Stuns", base="holywrath", label="Holy Wrath", dynamic=true, class="PALADIN", cap=4, classes={ PALADIN = true } },
+    { tab="ICC", group="lk", title="Lich King - Transition Phase 2", key="hymn_p2", label="Hymn of Hope", reportLabel="Hymn of Hope Phase 2", classes={ PRIEST = true } },
+    { tab="ICC", group="lk", title="Lich King - End of transition", base="salvation", label="Hand of Salvation", dynamic=true, class="PALADIN", cap=5, target=true, classes={ PALADIN = true } },
 
-    { tab="RS", title="Dispellers", key="rs_outdisp1", label="Outside Dispel Main", classes=RA.DISPEL_CLASSES },
-    { tab="RS", title="Dispellers", key="rs_outdisp2", label="Outside Dispel Backup", classes=RA.DISPEL_CLASSES },
-    { tab="RS", title="Dispellers", key="rs_indisp1", label="1st Dispel/Hand of Freedom", classes={ PALADIN = true } },
-    { tab="RS", title="Dispellers", key="rs_indisp2", label="2nd Dispel/Hand of Freedom", classes={ PALADIN = true } },
-    { tab="RS", title="Paladin Buffs", key="rs_jol", label="Inside Judgement of Light", classes={ PALADIN = true } },
-    { tab="RS", title="Mana Combos", key="rs_mana_inside", label="Inside Mana Combo", combo=true, classes=RA.MANA_COMBO_CLASSES },
-    { tab="RS", title="Mana Combos", key="rs_mana_outside", label="Outside Mana Combo", combo=true, classes=RA.MANA_COMBO_CLASSES },
-
-    -- Pug Tools: Paladin Buffs (the panel is built by hand; these entries only
-    -- provide saved keys, sync, test data and clearing).
-    { tab="PUG", title="Paladin Buffs", key="pug_buff_kings", label="Blessing of Kings", classes={ PALADIN = true } },
-    { tab="PUG", title="Paladin Buffs", key="pug_buff_might", label="Blessing of Might", classes={ PALADIN = true } },
-    { tab="PUG", title="Paladin Buffs", key="pug_buff_wisdom", label="Blessing of Wisdom", classes={ PALADIN = true } },
-    { tab="PUG", title="Paladin Buffs", key="pug_buff_sanctuary", label="Blessing of Sanctuary", classes={ PALADIN = true } },
+    { tab="RS", group="rs_disp", title="Dispellers", key="rs_outdisp1", label="Outside Dispel Main", classes=RA.DISPEL_CLASSES },
+    { tab="RS", group="rs_disp", title="Dispellers", key="rs_outdisp2", label="Outside Dispel Backup", classes=RA.DISPEL_CLASSES },
+    { tab="RS", group="rs_disp", title="Dispellers", key="rs_indisp1", label="1st Dispel / Hand of Freedom", classes={ PALADIN = true } },
+    { tab="RS", group="rs_disp", title="Dispellers", key="rs_indisp2", label="2nd Dispel / Hand of Freedom", classes={ PALADIN = true } },
+    { tab="RS", group="rs_pal", title="Paladin Buffs", key="rs_jol", label="Inside Judgement of Light", classes={ PALADIN = true } },
+    { tab="RS", group="rs_mana", title="Mana Combos", key="rs_mana_inside", label="Inside Mana Combo", combo=true, classes=RA.MANA_COMBO_CLASSES },
+    { tab="RS", group="rs_mana", title="Mana Combos", key="rs_mana_outside", label="Outside Mana Combo", combo=true, classes=RA.MANA_COMBO_CLASSES },
 }
+
+-- Raid instance the player is in right now: "ICC", "RS" or nil (anywhere else,
+-- and always nil in test mode so every tab stays usable there).
+RA.INSTANCE_NAMES = { ["Icecrown Citadel"] = "ICC", ["The Ruby Sanctum"] = "RS" }
+RA.INSTANCE_FULLNAMES = { ICC = "Icecrown Citadel", RS = "The Ruby Sanctum" }
+function RA.CurrentRaidInstance()
+    if RaidAssignmentsDB and RaidAssignmentsDB.testMode then return nil end
+    local inInstance, instanceType = IsInInstance()
+    if not (inInstance and instanceType == "raid") then return nil end
+    local name = GetInstanceInfo()
+    return RA.INSTANCE_NAMES[name]
+end
+
+-- Name of the current raid leader (realm stripped), or nil outside a raid.
+function RA.RaidLeaderName()
+    for i = 1, (GetNumRaidMembers() or 0) do
+        local name, rank = GetRaidRosterInfo(i)
+        if name and (rank or 0) >= 2 then return RA.StripRealm(name) end
+    end
+    return nil
+end
+
+-- Instance the raid LEADER is in, as announced by the leader's own client
+-- (Sync "INST" message). { from = leaderName, inst = "ICC" | "RS" | nil }.
+-- Cleared when the group changes (Sync.ResetSession).
+RA.leaderInstance = nil
+
+-- Instance that decides which tabs are locked. The leader's own detection
+-- decides for everybody: the leader uses the local instance, everyone else
+-- uses what the leader announced. Until the leader has announced anything
+-- (e.g. the leader runs an older version) the local detection is the fallback.
+-- Always nil in test mode.
+function RA.LockedInstance()
+    if RaidAssignmentsDB and RaidAssignmentsDB.testMode then return nil end
+    if (GetNumRaidMembers() or 0) <= 0 or RA.PlayerIsRaidLeader() then
+        return RA.CurrentRaidInstance()
+    end
+    local li = RA.leaderInstance
+    if li and li.from and li.from == RA.RaidLeaderName() then
+        return li.inst
+    end
+    return RA.CurrentRaidInstance()
+end
+
+-- True when a tab does not belong to the raid the raid leader is inside:
+-- ICC tab while the leader is in Ruby Sanctum, RS tab while in Icecrown Citadel.
+function RA.TabDisabledByInstance(tab)
+    local inst = RA.LockedInstance()
+    return inst ~= nil and (tab == "ICC" or tab == "RS") and tab ~= inst
+end
+
+-- True when every field an assignment needs is filled in: a target for
+-- assignments that need one, an aura type for Aura Mastery. Such assignments
+-- are neither reported nor shown unless both the player and these fields are set.
+function RA.AssignmentComplete(def, data)
+    if not data or not RA.InRoster(data.player) then return false end
+    if def.target and not RA.InRoster(data.target) then return false end
+    if def.atype and not RA.IsAuraType(data.atype) then return false end
+    return true
+end
 
 function RA.CountClasses(roster)
     local counts = {}
@@ -674,11 +942,12 @@ function RA.SeedTestData()
 
     local store = {}
     local targetCursor = 0
-    local function NextTarget(assignee)
-        for _ = 1, #roster do
-            targetCursor = targetCursor % #roster + 1
-            if roster[targetCursor].name ~= assignee then
-                return roster[targetCursor].name
+    local function NextTarget(assignee, targetClasses)
+        local pool = RA.FilterRosterByClasses(roster, targetClasses)
+        for _ = 1, #pool do
+            targetCursor = targetCursor % #pool + 1
+            if pool[targetCursor].name ~= assignee then
+                return pool[targetCursor].name
             end
         end
     end
@@ -686,6 +955,7 @@ function RA.SeedTestData()
     -- Each player is used at most once per spell: used[group][name] = true.
     -- If a spell has more instances than eligible players, the extra
     -- instances are left unassigned.
+    local auraCursor = 0
     local used = {}
     local function Pick(group, eligible)
         used[group] = used[group] or {}
@@ -723,7 +993,11 @@ function RA.SeedTestData()
                 local name = Pick(group, eligible)
                 if name then
                     local entry = { player = name }
-                    if def.target then entry.target = NextTarget(name) end
+                    if def.target then entry.target = NextTarget(name, def.targetClasses) end
+                    if def.atype then
+                        auraCursor = auraCursor % #RA.AURA_TYPES + 1
+                        entry.atype = RA.AURA_TYPES[auraCursor]
+                    end
                     store[def.key] = entry
                 end
             end
@@ -752,12 +1026,84 @@ function RA.GetRosterTanks(roster)
     if rt.third == "Warrior" or rt.third == "Paladin" or rt.third == "Death Knight" or rt.third == "Druid" then
         rt.third = nil
     end
-    local mt = rt.mt or RA.DetectRoleTank("MAINTANK", roster)
-    local ma = rt.ma or RA.DetectRoleTank("MAINASSIST", roster)
-    return mt, ma, rt.third
+    -- A saved pick naming someone who is not in the group is kept in the data
+    -- (it returns if that player rejoins) but is not shown or reported; an
+    -- absent manual pick also no longer blocks /mt and /ma detection.
+    local present = {}
+    if RA.HasGroup() then
+        for _, member in ipairs(roster or {}) do present[member.name] = true end
+    end
+    local function shown(name)
+        if name and name ~= "" and present[name] then return name end
+        return nil
+    end
+    local mt = shown(rt.mt) or RA.DetectRoleTank("MAINTANK", roster)
+    local ma = shown(rt.ma) or RA.DetectRoleTank("MAINASSIST", roster)
+    return mt, ma, shown(rt.third)
+end
+
+-- Drop saved picks (assignments, manual tanks/healers) that name players who
+-- are not in the current group, e.g. left over from a previous group. Returns
+-- the number of removed picks, or nil if the roster is not fully known yet
+-- (the caller should retry). Test mode uses its own tables and is skipped.
+function RA.PruneStaleNames()
+    if RaidAssignmentsDB.testMode then return 0 end
+    local expected = GetNumRaidMembers() or 0
+    if expected == 0 then
+        -- Never prune when not in a raid (or the raid is not known yet right
+        -- after login): the "roster" would be just this player and every saved
+        -- pick would be deleted.
+        return 0
+    end
+    local roster = RA.GetRoster()
+    if #roster < expected then return nil end
+    local set = {}
+    for _, member in ipairs(roster) do set[member.name] = true end
+
+    local removed = 0
+    local function PruneTable(t)
+        for field, v in pairs(t) do
+            if type(v) == "string" and field ~= "atype" and not set[v] then
+                t[field] = nil
+                removed = removed + 1
+            end
+        end
+    end
+    local store = RaidAssignmentsDB.assignments
+    if type(store) == "table" then
+        for key, val in pairs(store) do
+            if type(val) == "table" then
+                PruneTable(val)
+                if next(val) == nil then store[key] = nil end
+            end
+        end
+    end
+    if type(RaidAssignmentsDB.rosterTanks) == "table" then
+        PruneTable(RaidAssignmentsDB.rosterTanks)
+    end
+    if removed > 0 then
+        RA.Log("INFO", "removed %d saved pick(s) naming players who are not in the current group", removed)
+    end
+    return removed
 end
 
 RA.currentRosterSet = {}
+-- True when assignments are meaningful: in a raid, or in test mode. Outside a
+-- raid nothing is shown or reported as assigned, because a player is always in
+-- their own one-person roster and would otherwise look "present".
+function RA.HasGroup()
+    return RA.IsActive()
+end
+
+-- Rebuild the set of names that count as "in the group" for announcements.
+function RA.RefreshRosterSet(roster)
+    RA.currentRosterSet = {}
+    if not RA.HasGroup() then return end
+    for _, member in ipairs(roster or RA.GetRoster()) do
+        RA.currentRosterSet[member.name] = true
+    end
+end
+
 function RA.InRoster(name)
     return name and name ~= "" and RA.currentRosterSet[name] == true
 end
@@ -785,7 +1131,7 @@ function RA.FormatComboAssignment(def)
     if not hasHymn and not hasMtt then return nil end
     local parts = {}
     if hasHymn then table.insert(parts, "Hymn of Hope: " .. hymn) end
-    if hasMtt then table.insert(parts, "Mana Tide Totem: " .. mtt) end
+    if hasMtt then table.insert(parts, "Mana Tide: " .. mtt) end
     return def.label .. ": " .. table.concat(parts, " / ")
 end
 
@@ -798,10 +1144,14 @@ function RA.FormatAssignment(def)
     end
     local data = RA.GetData(def.key)
     local assignee = data.player
-    if not RA.InRoster(assignee) then return nil end
-    local text = def.label .. ": " .. assignee
-    if def.target and RA.InRoster(data.target) then
+    -- Needs a target / type: not reported until both fields are populated.
+    if not RA.AssignmentComplete(def, data) then return nil end
+    local text = (def.reportLabel or def.label) .. ": " .. assignee
+    if def.target then
         text = text .. " -> " .. data.target
+    end
+    if def.atype then
+        text = text .. " (" .. data.atype .. ")"
     end
     return text
 end
@@ -812,9 +1162,15 @@ function RA.MakeAnnouncement()
     local messages = {}
     local currentTab = RA.UI.currentTab
 
+    -- Saved picks are kept after a player leaves, so only report players who are
+    -- in the group right now (tank lines included).
+    local announceRoster = RA.GetRoster()
+    RA.RefreshRosterSet(announceRoster)
+    local function InGroup(name) return RA.InRoster(name) and name or nil end
+
     if currentTab == "ROSTER" then
-        local roster = RA.GetRoster()
-        local mt, ma, third = RA.GetRosterTanks(roster)
+        local mt, ma, third = RA.GetRosterTanks(announceRoster)
+        mt, ma, third = InGroup(mt), InGroup(ma), InGroup(third)
         if mt and mt ~= "" then table.insert(messages, "Main Tank: " .. mt) end
         if ma and ma ~= "" then table.insert(messages, "Main Assist: " .. ma) end
         if third and third ~= "" then table.insert(messages, "Third Tank: " .. third) end
@@ -825,12 +1181,14 @@ function RA.MakeAnnouncement()
     end
 
     if currentTab == "RS" then
-        local mt, ma, third = RA.GetRosterTanks(RA.GetRoster())
+        local mt, ma, third = RA.GetRosterTanks(announceRoster)
+        mt, ma, third = InGroup(mt), InGroup(ma), InGroup(third)
         if mt and mt ~= "" and RA.IsReported("tank:RS:mt") then table.insert(messages, "Outside Main Tank: " .. mt) end
         if ma and ma ~= "" and RA.IsReported("tank:RS:ma") then table.insert(messages, "Outside Adds Tank: " .. ma) end
         if third and third ~= "" and RA.IsReported("tank:RS:third") then table.insert(messages, "Inside Tank: " .. third) end
     elseif currentTab == "ICC" then
-        local mt, ma = RA.GetRosterTanks(RA.GetRoster())
+        local mt, ma = RA.GetRosterTanks(announceRoster)
+        mt, ma = InGroup(mt), InGroup(ma)
         if mt and mt ~= "" and RA.IsReported("tank:ICC:mt") then table.insert(messages, "Main Tank: " .. mt) end
         if ma and ma ~= "" and RA.IsReported("tank:ICC:ma") then table.insert(messages, "Main Assist: " .. ma) end
     end
@@ -845,10 +1203,6 @@ function RA.MakeAnnouncement()
             table.insert(messages, "Loot Rules: " .. (loot:gsub("|", "/")))
         end
     end
-
-    local announceRoster = RA.GetRoster()
-    RA.currentRosterSet = {}
-    for _, member in ipairs(announceRoster) do RA.currentRosterSet[member.name] = true end
 
     if currentTab == "PUG" and RA.IsReported("pug_ms") and RA.MS.GetReportLines then
         for _, line in ipairs(RA.MS.GetReportLines()) do
@@ -871,48 +1225,64 @@ function RA.MakeAnnouncement()
     return messages
 end
 
--- Spam protection (part 1 + part 2):
--- Part 1: 5-second shared cooldown between sends.
--- Part 2: Sliding burst rate cap (max 4 sends per 30 seconds).
-RA.SEND_COOLDOWN = 5          -- seconds
+-- True when `def` belongs to the report group (directly or via its parent).
+local function DefInGroup(def, groupKey)
+    if not def.group then return false end
+    if def.group == groupKey then return true end
+    local g = RA.GROUPS[def.group]
+    return g and g.parent == groupKey or false
+end
+
+-- Lines for one report group (an ICC encounter, a General spell, ...). Only
+-- options whose "include in report" box is checked are used, like the tab report.
+function RA.MakeGroupAnnouncement(groupKey)
+    local g = RA.GROUPS[groupKey]
+    local messages = {}
+    if not g then return messages end
+
+    local announceRoster = RA.GetRoster()
+    RA.RefreshRosterSet(announceRoster)
+
+    if g.tanks == "RS" then
+        local mt, ma, third = RA.GetRosterTanks(announceRoster)
+        if RA.InRoster(mt) and RA.IsReported("tank:RS:mt") then table.insert(messages, "Outside Main Tank: " .. mt) end
+        if RA.InRoster(ma) and RA.IsReported("tank:RS:ma") then table.insert(messages, "Outside Adds Tank: " .. ma) end
+        if RA.InRoster(third) and RA.IsReported("tank:RS:third") then table.insert(messages, "Inside Tank: " .. third) end
+    elseif g.tanks then
+        local mt, ma = RA.GetRosterTanks(announceRoster)
+        if RA.InRoster(mt) and RA.IsReported("tank:ICC:mt") then table.insert(messages, "Main Tank: " .. mt) end
+        if RA.InRoster(ma) and RA.IsReported("tank:ICC:ma") then table.insert(messages, "Main Assist: " .. ma) end
+    end
+
+    for _, def in ipairs(RA.ExpandDefinitions(announceRoster)) do
+        if DefInGroup(def, groupKey) and not def.empty and RA.IsReported(def.key) then
+            local line = RA.FormatAssignment(def)
+            if line then table.insert(messages, line) end
+        end
+    end
+
+    if #messages > 0 and g.header then
+        table.insert(messages, 1, "[RaidAssignments] " .. (g.reportName or g.label))
+    end
+    return messages
+end
+
+-- Why the bottom "Announce assignments" button is unavailable on a tab (nil = available).
+function RA.AnnounceBlockedReason(tab)
+    if tab == "ROSTER" then return "Not available on the Roster tab." end
+    if tab == "ICC" then return "Not used on the ICC tab. Use the Post button next to each encounter instead." end
+    return nil
+end
+
+-- Spam protection: 1-second shared cooldown between sends.
+RA.SEND_COOLDOWN = 1          -- seconds
 RA.LINE_WARNING_THRESHOLD = 10
-RA.MAX_SENDS_PER_WINDOW = 4
-RA.SEND_WINDOW_SECONDS = 30
 RA.RAID_WARNING_HEADER = "[Check Raid Assignments In Chat]"
 
-local recentSendTimes = {}
 local cooldownEndsAt = 0
 local cooldownButtons = {}
 local cooldownFrame = CreateFrame("Frame")
 cooldownFrame:Hide()
-
-local function PruneSendWindow(now)
-    local kept = {}
-    for _, t in ipairs(recentSendTimes) do
-        if (now - t) < RA.SEND_WINDOW_SECONDS then
-            table.insert(kept, t)
-        end
-    end
-    recentSendTimes = kept
-end
-
-function RA.BurstSpamBlocked()
-    local now = GetTime()
-    PruneSendWindow(now)
-    if #recentSendTimes >= RA.MAX_SENDS_PER_WINDOW then
-        local waitLeft = math.max(1, math.ceil(RA.SEND_WINDOW_SECONDS - (now - recentSendTimes[1])))
-        RA.Notice(string.format("Burst spam protection: max %d sends per %ds. Please wait %ds.", RA.MAX_SENDS_PER_WINDOW, RA.SEND_WINDOW_SECONDS, waitLeft))
-        RA.Log("DEBUG", "send blocked by burst rate limit (%ds left)", waitLeft)
-        return true
-    end
-    return false
-end
-
-function RA.RecordSendTimestamp()
-    local now = GetTime()
-    PruneSendWindow(now)
-    table.insert(recentSendTimes, now)
-end
 
 function RA.SendCooldownRemaining()
     local r = cooldownEndsAt - GetTime()
@@ -933,8 +1303,8 @@ cooldownFrame:SetScript("OnUpdate", function(self)
         end
     else
         for _, e in ipairs(cooldownButtons) do
-            e.button:SetText(e.label)
-            if RA.IsReadOnlyMode() or (e.button == RA.UI.announceButton and RA.UI.currentTab == "ROSTER") then
+            e.button:SetText(e.button.raLabel or e.label)
+            if RA.IsReadOnlyMode() or (e.button == RA.UI.announceButton and RA.AnnounceBlockedReason(RA.UI.currentTab)) then
                 e.button:Disable()
             else
                 e.button:Enable()
@@ -946,7 +1316,6 @@ end)
 
 function RA.StartSendCooldown()
     cooldownEndsAt = GetTime() + RA.SEND_COOLDOWN
-    RA.RecordSendTimestamp()
     cooldownFrame:Show()
     cooldownFrame:GetScript("OnUpdate")(cooldownFrame)
     RA.Log("DEBUG", "send cooldown started (%ds)", RA.SEND_COOLDOWN)
@@ -959,13 +1328,10 @@ function RA.CooldownBlocked()
         RA.Log("DEBUG", "send blocked by cooldown (%.1fs left)", r)
         return true
     end
-    if RA.BurstSpamBlocked() then
-        return true
-    end
     return false
 end
 
--- Work out where a report may be sent. In a raid, only the leader or an
+-- Work out where a report may be sent. Only raids are supported: the leader or an
 -- assistant may post (to /raid or /rw depending on the saved option);
 -- otherwise returns nil and the reason so the caller can print locally.
 function RA.ResolveChannel()
@@ -977,10 +1343,8 @@ function RA.ResolveChannel()
             return "RAID"
         end
         return nil, "You are not raid leader or assistant (read-only mode)"
-    elseif GetNumPartyMembers() > 0 then
-        return "PARTY"
     end
-    return nil, "You are not in a group"
+    return nil, "You are not in a raid group"
 end
 
 -- Test mode and "cannot post" both end up in the local chat frame.
@@ -1024,12 +1388,13 @@ function RA.Deliver(messages)
 end
 
 function RA.SendAnnouncements()
-    if RA.UI.currentTab == "ROSTER" then
-        RA.Notice("Announce assignments is not available on the Roster tab.")
+    local blocked = RA.AnnounceBlockedReason(RA.UI.currentTab)
+    if blocked then
+        RA.Notice("Announce assignments: " .. blocked)
         return
     end
     if RA.IsReadOnlyMode() then
-        RA.Notice("Read-only mode: only raid leader or assistant can send reports to the raid.")
+        RA.ReadOnlyNotice("only raid leader or assistant can send reports to the raid.")
         return
     end
     if RA.CooldownBlocked() then return end
@@ -1046,7 +1411,7 @@ end
 
 function RA.PostLootRules()
     if RA.IsReadOnlyMode() then
-        RA.Notice("Read-only mode: only raid leader or assistant can post loot rules to the raid.")
+        RA.ReadOnlyNotice("only raid leader or assistant can post loot rules to the raid.")
         return
     end
     if RA.CooldownBlocked() then return end
@@ -1062,45 +1427,73 @@ function RA.PostLootRules()
     RA.Deliver({ "Loot Rules: " .. text })
 end
 
-function RA.PostBuffAssignments()
-    if RA.IsReadOnlyMode() then
-        RA.Notice("Read-only mode: only raid leader or assistant can post buff assignments to the raid.")
-        return
-    end
-    if RA.CooldownBlocked() then return end
+-- The exact line Post Buff Assignments would send (also used for the button
+-- preview). Returns the list of lines and the number of assigned buffs.
+function RA.MakeBuffPostLines()
     local roster = RA.GetRoster()
-    RA.currentRosterSet = {}
-    for _, member in ipairs(roster) do RA.currentRosterSet[member.name] = true end
+    RA.RefreshRosterSet(roster)
     local parts = {}
     for _, def in ipairs(RA.definitions) do
-        if def.tab == "PUG" then
+        if def.key and def.key:match("^pug_buff_") then
             local name = RA.GetData(def.key).player
             if RA.InRoster(name) then
                 table.insert(parts, (def.label:gsub("^Blessing of ", "")) .. ": " .. name)
             end
         end
     end
-    if #parts == 0 then
+    if #parts == 0 then return {}, 0 end
+    return { "Paladin Buffs: " .. table.concat(parts, " / ") }, #parts
+end
+
+function RA.PostBuffAssignments()
+    if RA.IsReadOnlyMode() then
+        RA.ReadOnlyNotice("only raid leader or assistant can post buff assignments to the raid.")
+        return
+    end
+    if RA.CooldownBlocked() then return end
+    local lines, assigned = RA.MakeBuffPostLines()
+    if #lines == 0 then
         RA.Notice("Assign some Paladin buffs first.")
         return
     end
-    RA.Log("INFO", "post paladin buffs (%d assigned)", #parts)
+    RA.Log("INFO", "post paladin buffs (%d assigned)", assigned)
     RA.StartSendCooldown()
-    RA.Deliver({ "Paladin Buffs: " .. table.concat(parts, " / ") })
+    RA.Deliver(lines)
+end
+
+function RA.PostGroup(groupKey)
+    local g = RA.GROUPS[groupKey]
+    if not g then return end
+    if RA.IsReadOnlyMode() then
+        RA.ReadOnlyNotice("only raid leader or assistant can post assignments to the raid.")
+        return
+    end
+    if RA.CooldownBlocked() then return end
+    local lines = RA.MakeGroupAnnouncement(groupKey)
+    if #lines == 0 then
+        RA.Notice("Nothing is assigned and selected for " .. g.label .. ", so there is nothing to post.")
+        return
+    end
+    RA.Log("INFO", "post group %s (%d line(s))", groupKey, #lines)
+    RA.StartSendCooldown()
+    RA.Deliver(lines)
+end
+
+-- The exact lines Post MS Changes would send (used for the button preview).
+function RA.MakeMSPostLines()
+    local roster = RA.GetRoster()
+    RA.RefreshRosterSet(roster)
+    return (RA.MS.GetReportLines and RA.MS.GetReportLines()) or {}
 end
 
 function RA.PostMSChanges()
     if RA.IsReadOnlyMode() then
-        RA.Notice("Read-only mode: only raid leader or assistant can post MS changes to the raid.")
+        RA.ReadOnlyNotice("only raid leader or assistant can post MS changes to the raid.")
         return
     end
     if RA.CooldownBlocked() then return end
 
-    local roster = RA.GetRoster()
-    RA.currentRosterSet = {}
-    for _, member in ipairs(roster) do RA.currentRosterSet[member.name] = true end
-
-    local lines = (RA.MS.GetReportLines and RA.MS.GetReportLines()) or {}
+    local lines = RA.MakeMSPostLines()
     if #lines == 0 then
         RA.Notice("No accepted MS changes in the current roster to post.")
         return

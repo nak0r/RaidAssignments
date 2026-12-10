@@ -9,6 +9,12 @@ local Peers = RA.Peers
 local optionsFrame
 local testButton
 local debugButton
+local ppAutoButton
+
+-- Test mode can only be switched while not in a raid.
+local function InRaid()
+    return (GetNumRaidMembers() or 0) > 0
+end
 
 function UI.UpdateTestButton()
     if not testButton then return end
@@ -17,9 +23,26 @@ function UI.UpdateTestButton()
     else
         testButton:SetText("Test mode: OFF")
     end
+    if InRaid() then testButton:Disable() else testButton:Enable() end
+end
+
+-- Used when joining a raid with test mode on: switch it off automatically.
+function UI.ForceTestModeOff()
+    if not RaidAssignmentsDB.testMode then return end
+    RaidAssignmentsDB.testMode = false
+    if RA.MS.ResetSession then RA.MS.ResetSession(false) end
+    UI.UpdateTestButton()
+    if UI.UpdateTitleIndicator then UI.UpdateTitleIndicator() end
+    if UI.BuildRows then UI.BuildRows() end
+    RA.Log("INFO", "test mode switched OFF automatically (joined a raid)")
+    RA.Notice("Test mode was switched off because you joined a raid.")
 end
 
 function UI.ToggleTestMode()
+    if InRaid() then
+        RA.Notice("Test mode can only be turned on or off while not in a raid.")
+        return
+    end
     RaidAssignmentsDB.testMode = not RaidAssignmentsDB.testMode
     -- Mock detections must not leak between test and live mode.
     if RA.MS.ResetSession then RA.MS.ResetSession(false) end
@@ -48,18 +71,38 @@ function UI.SetDebug(on)
     RA.Notice("Debug logging " .. (on and "ON" or "OFF") .. ". Use /ras log or Options -> Log to view it.")
 end
 
+function UI.UpdatePPAutoButton()
+    if not ppAutoButton then return end
+    ppAutoButton:SetText(RaidAssignmentsDB.pallyPowerAutoSync and "PP Auto-Sync: ON" or "PP Auto-Sync: OFF")
+end
+
+function UI.TogglePPAutoSync()
+    RaidAssignmentsDB.pallyPowerAutoSync = not RaidAssignmentsDB.pallyPowerAutoSync
+    UI.UpdatePPAutoButton()
+    local on = RaidAssignmentsDB.pallyPowerAutoSync
+    RA.Log("INFO", "PallyPower auto-sync %s", on and "ON" or "OFF")
+    RA.Notice("PallyPower auto-sync " .. (on and "ON (updates PallyPower when Paladin Buffs change)." or "OFF."))
+    if on and RA.PP and RA.PP.OnBuffChanged then
+        RA.PP.OnBuffChanged()
+    end
+end
+
 function UI.ShowOptionsWindow()
     if not optionsFrame then
         optionsFrame = CreateFrame("Frame", "RaidAssignmentsOptionsFrame", UIParent)
         optionsFrame:SetWidth(240) -- narrowed to fit the heading; re-fitted below
-        optionsFrame:SetHeight(246)
+        optionsFrame:SetHeight(322)
         optionsFrame:SetPoint("CENTER", 0, 20)
         optionsFrame:EnableMouse(true)
         optionsFrame:SetMovable(true)
         optionsFrame:RegisterForDrag("LeftButton")
         optionsFrame:SetScript("OnDragStart", function(self) self:StartMoving() end)
-        optionsFrame:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
+        optionsFrame:SetScript("OnDragStop", function(self)
+            self:StopMovingOrSizing()
+            RA.SaveWindowPos(self, "options")
+        end)
         optionsFrame:Hide()
+        RA.RestoreWindowPos(optionsFrame, "options")
 
         RA.ApplySolidBlackWindow(optionsFrame, "FULLSCREEN_DIALOG")
         optionsFrame:HookScript("OnShow", function(self) RA.ApplySolidBlackWindow(self, "FULLSCREEN_DIALOG") end)
@@ -79,6 +122,10 @@ function UI.ShowOptionsWindow()
             RA.ShowAddonTooltip(self, "ANCHOR_RIGHT")
             GameTooltip:SetText("Test mode", 1, 1, 1)
             GameTooltip:AddLine("Loads a 25-player mock roster and prints announcements to local chat only.", nil, nil, nil, true)
+            GameTooltip:AddLine("Can only be turned on or off while not in a raid.", 1, 0.82, 0, true)
+            if InRaid() then
+                GameTooltip:AddLine("Unavailable: you are in a raid.", 1, 0.35, 0.35, true)
+            end
             GameTooltip:Show()
             RA.ApplySolidTooltipStyle(GameTooltip)
         end)
@@ -111,17 +158,44 @@ function UI.ShowOptionsWindow()
         peersOptButton:SetScript("OnEnter", function(self)
             RA.ShowAddonTooltip(self, "ANCHOR_RIGHT")
             GameTooltip:SetText("Addon Peers", 1, 1, 1)
-            GameTooltip:AddLine("View other players in your party or raid using RaidAssignments and their addon version.", nil, nil, nil, true)
+            GameTooltip:AddLine("View other players in your raid using RaidAssignments and their addon version.", nil, nil, nil, true)
             GameTooltip:Show()
             RA.ApplySolidTooltipStyle(GameTooltip)
         end)
         peersOptButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
+        ppAutoButton = RA.MakeButton(optionsFrame, "PP Auto-Sync: OFF", 140, 26, UI.TogglePPAutoSync)
+        local specTestButton = RA.MakeButton(optionsFrame, "Spec Tester", 140, 26, function()
+            if RA.MS and RA.MS.ToggleSpecTester then RA.MS.ToggleSpecTester() end
+        end)
+        specTestButton:SetPoint("TOPLEFT", peersOptButton, "BOTTOMLEFT", 0, -12)
+        specTestButton:SetScript("OnEnter", function(self)
+            RA.ShowAddonTooltip(self, "ANCHOR_RIGHT")
+            GameTooltip:SetText("Spec Match Tester", 1, 1, 1)
+            GameTooltip:AddLine("Type a chat message and see whether it matches a spec on your spec candidate list. Nothing is recorded or sent.", nil, nil, nil, true)
+            GameTooltip:Show()
+            RA.ApplySolidTooltipStyle(GameTooltip)
+        end)
+        specTestButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+        ppAutoButton:SetPoint("TOPLEFT", specTestButton, "BOTTOMLEFT", 0, -12)
+        ppAutoButton:SetScript("OnEnter", function(self)
+            RA.ShowAddonTooltip(self, "ANCHOR_RIGHT")
+            GameTooltip:SetText("PallyPower Auto-Sync", 1, 1, 1)
+            GameTooltip:AddLine("Automatically pushes Paladin Buff assignments to PallyPower whenever a blessing dropdown changes or syncs.", nil, nil, nil, true)
+            local warn = RA.PP and RA.PP.InstallWarning and RA.PP.InstallWarning()
+            if warn then GameTooltip:AddLine(warn, 1, 0.35, 0.35, true) end
+            GameTooltip:Show()
+            RA.ApplySolidTooltipStyle(GameTooltip)
+        end)
+        ppAutoButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
         local closeOpt = RA.MakeButton(optionsFrame, "Close", 140, 26, function() optionsFrame:Hide() end)
-        closeOpt:SetPoint("TOPLEFT", peersOptButton, "BOTTOMLEFT", 0, -12)
+        closeOpt:SetPoint("TOPLEFT", ppAutoButton, "BOTTOMLEFT", 0, -12)
     end
     UI.UpdateTestButton()
     UI.UpdateDebugButton()
+    UI.UpdatePPAutoButton()
     if optionsFrame:IsShown() then
         optionsFrame:Hide()
     else
@@ -249,8 +323,12 @@ function UI.ShowPeersWindow()
         peersFrame:SetMovable(true)
         peersFrame:RegisterForDrag("LeftButton")
         peersFrame:SetScript("OnDragStart", function(self) self:StartMoving() end)
-        peersFrame:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
+        peersFrame:SetScript("OnDragStop", function(self)
+            self:StopMovingOrSizing()
+            RA.SaveWindowPos(self, "peers")
+        end)
         peersFrame:Hide()
+        RA.RestoreWindowPos(peersFrame, "peers")
 
         RA.ApplySolidBlackWindow(peersFrame, "FULLSCREEN_DIALOG")
         peersFrame:HookScript("OnShow", function(self) RA.ApplySolidBlackWindow(self, "FULLSCREEN_DIALOG") end)
@@ -291,7 +369,7 @@ function UI.ShowPeersWindow()
         pingBtn:SetScript("OnEnter", function(self)
             RA.ShowAddonTooltip(self, "ANCHOR_TOP")
             GameTooltip:SetText("Ping Peers", 1, 1, 1)
-            GameTooltip:AddLine("Query party/raid members for RaidAssignments (" .. PING_COOLDOWN .. "s cooldown).", nil, nil, nil, true)
+            GameTooltip:AddLine("Query raid members for RaidAssignments (" .. PING_COOLDOWN .. "s cooldown).", nil, nil, nil, true)
             GameTooltip:Show()
             RA.ApplySolidTooltipStyle(GameTooltip)
         end)
@@ -330,8 +408,12 @@ function UI.ShowLogWindow()
         logFrame:SetMovable(true)
         logFrame:RegisterForDrag("LeftButton")
         logFrame:SetScript("OnDragStart", function(self) self:StartMoving() end)
-        logFrame:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
+        logFrame:SetScript("OnDragStop", function(self)
+            self:StopMovingOrSizing()
+            RA.SaveWindowPos(self, "log")
+        end)
         logFrame:Hide()
+        RA.RestoreWindowPos(logFrame, "log")
 
         RA.ApplySolidBlackWindow(logFrame, "FULLSCREEN_DIALOG")
         logFrame:HookScript("OnShow", function(self) RA.ApplySolidBlackWindow(self, "FULLSCREEN_DIALOG") end)

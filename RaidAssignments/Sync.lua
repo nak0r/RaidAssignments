@@ -13,8 +13,23 @@ Peers.users = {} -- [playerName] = { version = "...", class = "PALADIN", seenAt 
 local syncSeq = 0
 local pendingSyncFrame = CreateFrame("Frame")
 pendingSyncFrame:Hide()
-local syncTimer = 0
 local stagedSyncs = {}
+
+-- Sync revision state. In memory only and reset whenever this player joins or
+-- leaves a group (Sync.ResetSession), so a stale number from an old session can
+-- never outrank the current group's data.
+--   rev       0 = "nothing vouched for yet in this group session"
+--   revAuthor who made that revision (tie-break when two edits share a number)
+Sync.rev = 0
+Sync.revAuthor = ""
+local editPending = false   -- local edit made but not pushed yet
+local editTimer = nil       -- debounce before pushing a local edit
+local respTimer = nil       -- delay before answering a HELLO / REQ_SYNC
+local resyncFails = {}      -- [sender] = consecutive unusable syncs
+local lastResyncAt = 0
+local SYNC_WATCHDOG = 15    -- seconds a sync may take from BEGIN to END
+local stagedLive = {} -- [sender] = in-flight live MS list
+local stagedEdits = {} -- [sender] = in-flight "leader edited the finalized list" report
 
 function Peers.DetectPlayerClassInGroup(cleanName)
     if not cleanName or cleanName == "" then return nil end
@@ -29,13 +44,6 @@ function Peers.DetectPlayerClassInGroup(cleanName)
                 return class
             end
         end
-    elseif GetNumPartyMembers() and GetNumPartyMembers() > 0 then
-        for i = 1, GetNumPartyMembers() do
-            local unit = "party" .. i
-            if UnitExists(unit) and RA.StripRealm(UnitName(unit)) == cleanName then
-                return select(2, UnitClass(unit))
-            end
-        end
     end
     return nil
 end
@@ -44,8 +52,6 @@ function Sync.GetAddonMessageChannel()
     if RaidAssignmentsDB and RaidAssignmentsDB.testMode then return nil end
     if GetNumRaidMembers() and GetNumRaidMembers() > 0 then
         return "RAID"
-    elseif GetNumPartyMembers() and GetNumPartyMembers() > 0 then
-        return "PARTY"
     end
     return nil
 end
@@ -55,7 +61,8 @@ function Peers.BroadcastPing(kind)
     if not ch then return end
     local ver = tostring(GetAddOnMetadata(ADDON, "Version") or "0.0.0")
     local _, playerClass = UnitClass("player")
-    pcall(SendAddonMessage, Sync.PREFIX, (kind or "HELLO") .. "\t" .. ver .. "\t" .. tostring(playerClass or ""), ch)
+    pcall(SendAddonMessage, Sync.PREFIX,
+        (kind or "HELLO") .. "\t" .. ver .. "\t" .. tostring(playerClass or "") .. "\t" .. tostring(Sync.rev or 0), ch)
 end
 
 function Peers.Record(sender, ver, classToken)
@@ -94,17 +101,6 @@ function Peers.PruneByCurrentGroup(skipWindowRefresh)
                 end
             end
         end
-    elseif GetNumPartyMembers() and GetNumPartyMembers() > 0 then
-        for i = 1, GetNumPartyMembers() do
-            local unit = "party" .. i
-            if UnitExists(unit) then
-                local clean = RA.StripRealm(UnitName(unit))
-                inGroup[clean] = true
-                if Peers.users[clean] and not Peers.users[clean].class then
-                    Peers.users[clean].class = select(2, UnitClass(unit))
-                end
-            end
-        end
     end
     for name in pairs(Peers.users) do
         if not inGroup[name] then
@@ -116,6 +112,33 @@ function Peers.PruneByCurrentGroup(skipWindowRefresh)
     end
 end
 
+-- Mode a group member is in (same names as the title-bar indicator): raid
+-- leader, raid assistant, read-only raid member, or not in a raid.
+function Peers.GetGroupMode(cleanName)
+    if not cleanName or cleanName == "" then return nil end
+    local me = RA.StripRealm(UnitName("player"))
+    if (GetNumRaidMembers() or 0) > 0 then
+        if cleanName == me then
+            return RA.ModeFromRank(RA.PlayerRank())
+        end
+        for i = 1, GetNumRaidMembers() do
+            local name, rank = GetRaidRosterInfo(i)
+            if name and RA.StripRealm(name) == cleanName then
+                return RA.ModeFromRank(rank or 0)
+            end
+        end
+        return nil
+    end
+    return "NO RAID"
+end
+
+Peers.MODE_TAGS = {
+    ["LEADER"] = "|cff33ff99[LEADER]|r",
+    ["ASSIST"] = "|cff66ccff[ASSIST]|r",
+    ["READ-ONLY"] = "|cffff5555[READ-ONLY]|r",
+    ["NO RAID"] = "|cffaaaaaa[NO RAID]|r",
+}
+
 function Peers.CountGroupUsers()
     if not Sync.GetAddonMessageChannel() then
         return 0, false
@@ -124,8 +147,21 @@ function Peers.CountGroupUsers()
     for _ in pairs(Peers.users) do
         remoteCount = remoteCount + 1
     end
-    local totalInGroup = remoteCount + (UnitName("player") and 1 or 0)
-    return totalInGroup, true
+    -- Other players only: the header shows 0 when nobody else has the addon
+    -- (you still appear in the tooltip).
+    return remoteCount, true
+end
+
+local function SenderIsRaidLeader(sender)
+    local clean = RA.StripRealm(sender)
+    if not clean or clean == "" then return false end
+    for i = 1, (GetNumRaidMembers() or 0) do
+        local name, rank = GetRaidRosterInfo(i)
+        if name and RA.StripRealm(name) == clean then
+            return (rank or 0) >= 2
+        end
+    end
+    return false
 end
 
 local function SenderCanPushSync(sender)
@@ -139,25 +175,44 @@ local function SenderCanPushSync(sender)
             end
         end
         return false
-    elseif GetNumPartyMembers() and GetNumPartyMembers() > 0 then
-        for i = 1, GetNumPartyMembers() do
-            local unit = "party" .. i
-            if UnitExists(unit) and RA.StripRealm(UnitName(unit)) == clean then
-                return true
-            end
-        end
     end
     return false
 end
 
-local function SendSyncLines(lines)
-    local ch = Sync.GetAddonMessageChannel()
+-- Outgoing lines are paced (a few per tick) so a big full sync cannot flood the
+-- server's addon-message throttle and silently lose the lines at the end.
+local SEND_PER_TICK, SEND_INTERVAL = 4, 0.1
+local sendQueue, sendQueueHead, sendQueueTail = {}, 1, 0
+local sendFrame = CreateFrame("Frame")
+sendFrame:Hide()
+local sendTimer = 0
+sendFrame:SetScript("OnUpdate", function(self, elapsed)
+    sendTimer = sendTimer - elapsed
+    if sendTimer > 0 then return end
+    sendTimer = SEND_INTERVAL
+    for _ = 1, SEND_PER_TICK do
+        local item = sendQueue[sendQueueHead]
+        if not item then break end
+        sendQueue[sendQueueHead] = nil
+        sendQueueHead = sendQueueHead + 1
+        pcall(SendAddonMessage, Sync.PREFIX, item.line, item.ch, item.target)
+    end
+    if not sendQueue[sendQueueHead] then
+        sendQueue, sendQueueHead, sendQueueTail = {}, 1, 0
+        self:Hide()
+    end
+end)
+
+local function SendSyncLines(lines, chOverride, target)
+    local ch = chOverride or Sync.GetAddonMessageChannel()
     if not ch then return end
     for _, line in ipairs(lines) do
         if #line <= 250 then
-            pcall(SendAddonMessage, Sync.PREFIX, line, ch)
+            sendQueueTail = sendQueueTail + 1
+            sendQueue[sendQueueTail] = { line = line, ch = ch, target = target }
         end
     end
+    if sendQueue[sendQueueHead] then sendFrame:Show() end
 end
 
 local function EscapeSyncField(s)
@@ -166,22 +221,388 @@ local function EscapeSyncField(s)
     return s
 end
 
-function Sync.PushFull()
+-- Finalize fields shared by MS_BEGIN and ML_BEGIN (appended at the end, so
+-- older clients ignore them): finalized flag, window length, edited-by name.
+local function FinalizeFields(p)
+    return (p.finalized and "1" or "0"), tostring(tonumber(p.win) or 0), EscapeSyncField(p.editedBy or "-")
+end
+
+local function ParseFinalizeFields(dst, fin, win, by)
+    if fin == "1" then dst.finalized = true elseif fin == "0" then dst.finalized = false end -- nil: older client
+    dst.win = tonumber(win)
+    if by and by ~= "" and by ~= "-" then dst.editedBy = by end
+end
+
+-- Builds the MS_BEGIN .. MS_END block. force=true tells receivers to apply it
+-- regardless of their epoch counter (used for explicit Accept/Clear clicks).
+function Sync.BuildMSLines(seq, force)
+    local msPayload = (RA.MS and RA.MS.ExportAcceptedSync and RA.MS.ExportAcceptedSync())
+        or { epoch = 0, accepted = false, updatedBy = "", items = {} }
+    local msLines = {
+        table.concat({
+            "MS_BEGIN",
+            seq,
+            tostring(msPayload.epoch or 0),
+            msPayload.accepted and "1" or "0",
+            EscapeSyncField(msPayload.updatedBy or ""),
+            force and "1" or "0",
+            msPayload.closedAgo and tostring(msPayload.closedAgo) or "-",
+            FinalizeFields(msPayload),
+        }, "\t"),
+    }
+    if msPayload.accepted and type(msPayload.items) == "table" then
+        for _, packed in ipairs(msPayload.items) do
+            local name, spec = tostring(packed):match("^([^\031]+)\031(.*)$")
+            if name and name ~= "" then
+                table.insert(msLines, table.concat({
+                    "MS_ITEM",
+                    seq,
+                    EscapeSyncField(name),
+                    EscapeSyncField(spec or ""),
+                }, "\t"))
+            end
+        end
+    end
+    table.insert(msLines, "MS_END\t" .. seq)
+    return msLines
+end
+
+-- A newly promoted raid leader asks the group for the current MS list; the
+-- answer is whispered back to them directly.
+function Sync.BroadcastMSWant()
+    local ch = Sync.GetAddonMessageChannel()
+    if not ch then return end
+    pcall(SendAddonMessage, Sync.PREFIX, "MS_WANT", ch)
+end
+
+function Sync.WhisperMS(target)
+    if not target or target == "" or not Sync.GetAddonMessageChannel() then return end
+    syncSeq = syncSeq + 1
+    SendSyncLines(Sync.BuildMSLines(tostring(syncSeq), false), "WHISPER", target)
+    RA.Log("DEBUG", "whispered MS list to %s (seq=%d)", target, syncSeq)
+end
+
+-- Tell the other addon users an MS request started/was cancelled so they
+-- cannot start a competing one.
+function Sync.BroadcastMSRequest(seconds)
+    local ch = Sync.GetAddonMessageChannel()
+    if not ch then return end
+    pcall(SendAddonMessage, Sync.PREFIX, "MS_REQ\t" .. tostring(seconds or 60), ch)
+end
+
+-- The list was finalized with the Finalize List button.
+function Sync.BroadcastMSFinalized()
+    local ch = Sync.GetAddonMessageChannel()
+    if not ch then return end
+    pcall(SendAddonMessage, Sync.PREFIX, "MS_FIN", ch)
+end
+
+-- The raid leader edited and re-accepted an already finalized list: send the
+-- readable change lines so every peer can show them.
+function Sync.BroadcastMSEdit(changeLines)
+    if not Sync.GetAddonMessageChannel() or type(changeLines) ~= "table" or #changeLines == 0 then return end
+    syncSeq = syncSeq + 1
+    local seq = tostring(syncSeq)
+    local out = { "MSE_B\t" .. seq }
+    for _, text in ipairs(changeLines) do
+        table.insert(out, table.concat({ "MSE_L", seq, EscapeSyncField(text):sub(1, 200) }, "\t"))
+    end
+    table.insert(out, "MSE_E\t" .. seq)
+    SendSyncLines(out)
+end
+
+function Sync.BroadcastMSCancel(kept)
+    local ch = Sync.GetAddonMessageChannel()
+    if not ch then return end
+    pcall(SendAddonMessage, Sync.PREFIX, "MS_CANCEL\t" .. (kept and "1" or "0"), ch)
+end
+
+-- Push only the accepted MS list (small), used right after Accept Changes.
+function Sync.PushMS(force)
     if not RaidAssignmentsDB or RaidAssignmentsDB.testMode or RA.IsReadOnlyMode() then return end
     local ch = Sync.GetAddonMessageChannel()
     if not ch then return end
+    syncSeq = syncSeq + 1
+    SendSyncLines(Sync.BuildMSLines(tostring(syncSeq), force and true or false))
+    RA.Log("DEBUG", "pushed MS sync seq=%d to %s (force=%s)", syncSeq, ch, tostring(force and true or false))
+end
+
+-- Live MS list (leader/assistant -> everyone). Several entries are packed into
+-- one message to keep traffic low; the receiver stages them until ML_END.
+function Sync.PushLive(snap)
+    if not RaidAssignmentsDB or RaidAssignmentsDB.testMode or RA.IsReadOnlyMode() then return end
+    if type(snap) ~= "table" then return end
+    local ch = Sync.GetAddonMessageChannel()
+    if not ch then return end
+    syncSeq = syncSeq + 1
+    local seq = tostring(syncSeq)
+    local lines = {
+        table.concat({
+            "ML_BEGIN", seq, tostring(snap.phase or "N"),
+            snap.accepted and "1" or "0",
+            snap.closedAgo and tostring(snap.closedAgo) or "-",
+            FinalizeFields(snap),
+        }, "\t"),
+    }
+    local cur = "ML_ITEMS\t" .. seq
+    local hasItems = false
+    for _, packed in ipairs(snap.items or {}) do
+        local name, spec = tostring(packed):match("^([^\031]+)\031(.*)$")
+        if name then
+            local piece = "\t" .. EscapeSyncField(name) .. "\031" .. EscapeSyncField(spec)
+            if #cur + #piece > 230 and hasItems then
+                table.insert(lines, cur)
+                cur = "ML_ITEMS\t" .. seq
+                hasItems = false
+            end
+            cur = cur .. piece
+            hasItems = true
+        end
+    end
+    if hasItems then table.insert(lines, cur) end
+    table.insert(lines, "ML_END\t" .. seq)
+    SendSyncLines(lines)
+    RA.Log("DEBUG", "pushed live MS list seq=%d (%d entries, phase=%s)", syncSeq, #(snap.items or {}), tostring(snap.phase))
+end
+
+-- ---------------------------------------------------------------------------
+-- Sync hardening helpers
+--
+-- Protocol (older clients ignore the extra fields and keep working):
+--   SYNC_BEGIN <seq> <rev> <author>   ... A/C/M/T/LR lines ...   SYNC_END <seq> <lineCount>
+--   HELLO/ACK  <version> <class> <rev>
+-- A receiver only applies a sync that is complete (lineCount matches), newer
+-- than what it has, and not about to be overwritten by an unsent local edit.
+-- ---------------------------------------------------------------------------
+local function HasAnyValue(t)
+    if type(t) ~= "table" then return false end
+    for _, v in pairs(t) do
+        if type(v) == "table" then
+            if HasAnyValue(v) then return true end
+        elseif v ~= nil and v ~= false and v ~= "" then
+            return true
+        end
+    end
+    return false
+end
+
+local function StateIsEmpty(assignments, tanks, loot)
+    return not HasAnyValue(assignments) and not HasAnyValue(tanks) and (loot == nil or loot == "")
+end
+
+function Sync.LocalIsEmpty()
+    local db = RaidAssignmentsDB
+    if not db then return true end
+    return StateIsEmpty(db.assignments, db.rosterTanks, db.lootRules)
+end
+
+-- The group's natural authority: the raid leader.
+function Sync.IsAuthority()
+    if (GetNumRaidMembers() or 0) > 0 then
+        return RA.PlayerIsRaidLeader() and true or false
+    end
+    return false
+end
+
+-- May this client push its state in answer to someone else's request?
+-- Only if it has data it can vouch for: it edited or received something in this
+-- group session (rev > 0), or it is the group's leader holding real data.
+function Sync.CanRespond()
+    if not RaidAssignmentsDB or RaidAssignmentsDB.testMode or RA.IsReadOnlyMode() then return false end
+    if not Sync.GetAddonMessageChannel() then return false end
+    if Sync.rev > 0 then return true end
+    return Sync.IsAuthority() and not Sync.LocalIsEmpty()
+end
+
+-- Should a HELLO from a peer announcing peerRev be answered with a push?
+function Sync.ShouldAnswer(peerRev)
+    if not Sync.CanRespond() then return false end
+    if peerRev == nil then return true end        -- older client: cannot tell, answer as before
+    if Sync.rev > 0 then return Sync.rev > peerRev end
+    return peerRev == 0                           -- leader's first push of its saved data
+end
+
+-- Answer a HELLO / REQ_SYNC. The leader answers right away; everyone else waits
+-- a random moment and stands down if somebody else's sync arrives first.
+function Sync.ScheduleResponse()
+    if editPending or respTimer then return end   -- a push is already on its way
+    if not Sync.CanRespond() then return end
+    respTimer = Sync.IsAuthority() and Sync.DEBOUNCE or (1 + math.random() * 1.5)
+    pendingSyncFrame:Show()
+end
+
+-- Raid leader only: tell the raid which raid instance (ICC / RS / none) the
+-- leader is in. Every other client locks its ICC / RS tab from this, so the
+-- leader's location decides the locked tabs for the whole raid. Sent when the
+-- value changes, or when force is set (join, HELLO, promotion).
+local lastSentInst, lastSentLeader = nil, false
+function Sync.BroadcastInstance(force)
+    local ch = Sync.GetAddonMessageChannel()
+    if not ch or not RA.PlayerIsRaidLeader() then
+        lastSentInst, lastSentLeader = nil, false -- re-send once we lead again
+        return
+    end
+    local inst = RA.CurrentRaidInstance() or "-"
+    if not force and lastSentLeader and lastSentInst == inst then return end
+    lastSentInst, lastSentLeader = inst, true
+    pcall(SendAddonMessage, Sync.PREFIX, "INST\t" .. inst, ch)
+    RA.Log("DEBUG", "announced leader instance: %s", inst)
+end
+
+-- Ask the raid leader to announce its instance again. Addon messages sent while
+-- this client sat on a loading screen are lost, so this runs after zoning.
+local lastInstReqAt = -100
+function Sync.RequestInstance()
+    local ch = Sync.GetAddonMessageChannel()
+    if not ch or RA.PlayerIsRaidLeader() then return end
+    if GetTime() - lastInstReqAt < 5 then return end
+    lastInstReqAt = GetTime()
+    pcall(SendAddonMessage, Sync.PREFIX, "INST_REQ", ch)
+end
+
+function Sync.ResetSession()
+    RA.leaderInstance = nil
+    lastSentInst, lastSentLeader = nil, false
+    Sync.rev, Sync.revAuthor = 0, ""
+    editPending, editTimer, respTimer = false, nil, nil
+    resyncFails = {}
+    RA.Log("NOTE", "sync session reset (joined/left a group)")
+end
+
+-- Ask the group to send the current state again (limited, so a broken link
+-- cannot cause a request loop).
+function Sync.RequestResync(sender)
+    local fails = (resyncFails[sender] or 0) + 1
+    resyncFails[sender] = fails
+    if fails > 3 then
+        RA.Log("WARN", "giving up on resync after %d unusable syncs from %s", fails - 1, tostring(sender))
+        return
+    end
+    local now = GetTime()
+    if now - lastResyncAt < 3 then return end
+    lastResyncAt = now
+    local ch = Sync.GetAddonMessageChannel()
+    if ch then
+        pcall(SendAddonMessage, Sync.PREFIX, "REQ_SYNC", ch)
+        RA.Log("DEBUG", "requested a fresh sync (attempt %d)", fails)
+    end
+end
+
+-- Put the staged loot-rule chunks back together; nil if none or any is missing.
+local function AssembleLoot(st)
+    if not st.loot then return nil end
+    local n, text = 0, {}
+    for i in pairs(st.loot) do if i > n then n = i end end
+    if n == 0 then return nil end
+    for i = 1, n do
+        if st.loot[i] == nil then return nil end
+        text[i] = st.loot[i]
+    end
+    return table.concat(text)
+end
+
+-- Decide whether a fully received sync may replace the local state.
+-- Returns ok, reason, action  (action: "resync" | "heal" | "settled" | nil)
+function Sync.EvaluateIncoming(sender, st, expected, lootText)
+    if expected and expected ~= st.count then
+        return false, string.format("incomplete: got %d of %d lines", st.count, expected), "resync"
+    end
+    if not st.gotTanks then
+        return false, "incomplete: roster/tank line missing", "resync"
+    end
+
+    if st.rev then
+        -- A local edit that has not been sent yet is newer than this snapshot.
+        -- Keep it, and make sure the push that follows outranks the sender's.
+        if editPending then
+            if st.rev > Sync.rev then Sync.rev = st.rev end
+            return false, "unsent local edit takes precedence"
+        end
+        if st.rev < Sync.rev then
+            return false, string.format("older revision (%d < %d)", st.rev, Sync.rev), "heal"
+        end
+        if st.rev == Sync.rev then
+            local author = st.author or sender
+            if author == Sync.revAuthor then
+                return false, "same revision already applied", "settled"
+            end
+            if not (author > Sync.revAuthor) then
+                return false, "lost revision tie to " .. tostring(Sync.revAuthor), "settled"
+            end
+        end
+        -- A newer revision may legitimately be empty (somebody pressed Clear).
+    else
+        -- Older client: no revision to compare, so be conservative.
+        if editPending then
+            return false, "unsent local edit takes precedence"
+        end
+        if StateIsEmpty(st.assignments, st.tanks, lootText) and not Sync.LocalIsEmpty() then
+            return false, "empty state from an older client would replace existing data"
+        end
+    end
+    return true
+end
+
+-- Discard a sync whose SYNC_END never arrived.
+local watchFrame = CreateFrame("Frame")
+watchFrame:Hide()
+local watchAcc = 0
+watchFrame:SetScript("OnUpdate", function(self, elapsed)
+    watchAcc = watchAcc + elapsed
+    if watchAcc < 1 then return end
+    watchAcc = 0
+    local now, busy = GetTime(), false
+    for sender, st in pairs(stagedSyncs) do
+        if st.seq then
+            if st.deadline and now > st.deadline then
+                st.seq = nil
+                RA.Log("WARN", "sync from %s never finished; discarded", tostring(sender))
+                Sync.RequestResync(sender)
+            else
+                busy = true
+            end
+        end
+    end
+    if not busy then self:Hide() end
+end)
+
+-- isEdit = true: a local change (or an explicit /ras sync): gets a new, higher
+-- revision so it wins. false: answering a request: sends the current revision.
+function Sync.PushFull(isEdit)
+    if not RaidAssignmentsDB or RaidAssignmentsDB.testMode or RA.IsReadOnlyMode() then return end
+    local ch = Sync.GetAddonMessageChannel()
+    if not ch then return end
+
+    local me = RA.StripRealm(UnitName("player")) or "?"
+    if isEdit then
+        Sync.rev = Sync.rev + 1
+        Sync.revAuthor = me
+    elseif Sync.rev == 0 then
+        -- First push of this group session: only the leader, with real data.
+        if not (Sync.IsAuthority() and not Sync.LocalIsEmpty()) then return end
+        Sync.rev, Sync.revAuthor = 1, me
+    end
 
     syncSeq = syncSeq + 1
     local seq = tostring(syncSeq)
     local store = RaidAssignmentsDB.assignments or {}
     local rt = RaidAssignmentsDB.rosterTanks or {}
 
-    SendSyncLines({ "SYNC_BEGIN\t" .. seq })
+    -- Every A/C/M/T/LR line is counted so the receiver can tell if one was lost.
+    local sentLines = 0
+    local function SendCounted(lines)
+        for _, line in ipairs(lines) do
+            if #line <= 250 then sentLines = sentLines + 1 end
+        end
+        SendSyncLines(lines)
+    end
+
+    SendSyncLines({ table.concat({ "SYNC_BEGIN", seq, tostring(Sync.rev), me }, "\t") })
 
     local batch = {}
     local function FlushBatch()
         if #batch > 0 then
-            SendSyncLines(batch)
+            SendCounted(batch)
             batch = {}
         end
     end
@@ -208,6 +629,7 @@ function Sync.PushFull()
                     "A", seq, tostring(key),
                     tostring(val.player or "-"),
                     tostring(val.target or "-"),
+                    tostring(val.atype or "-"),
                 }, "\t")
             end
             table.insert(batch, line)
@@ -216,7 +638,7 @@ function Sync.PushFull()
     end
     FlushBatch()
 
-    SendSyncLines({
+    SendCounted({
         table.concat({
             "T", seq,
             tostring(rt.mt or "-"),
@@ -229,53 +651,57 @@ function Sync.PushFull()
             tostring(rt.heal5 or "-"),
             tostring(rt.heal6 or "-"),
         }, "\t"),
-        "SYNC_END\t" .. seq,
     })
 
-    -- Sync only finalized/accepted MS changes between leader and assistants.
-    if RA.MS and RA.MS.ExportAcceptedSync then
-        local msPayload = RA.MS.ExportAcceptedSync()
-        local msLines = {
-            table.concat({
-                "MS_BEGIN",
-                seq,
-                tostring(msPayload.epoch or 0),
-                msPayload.accepted and "1" or "0",
-                EscapeSyncField(msPayload.updatedBy or ""),
-            }, "\t"),
-        }
-        if msPayload.accepted and type(msPayload.items) == "table" then
-            for _, packed in ipairs(msPayload.items) do
-                local name, spec = tostring(packed):match("^([^\031]+)\031(.*)$")
-                if name and name ~= "" then
-                    table.insert(msLines, table.concat({
-                        "MS_ITEM",
-                        seq,
-                        EscapeSyncField(name),
-                        EscapeSyncField(spec or ""),
-                    }, "\t"))
-                end
-            end
-        end
-        table.insert(msLines, "MS_END\t" .. seq)
-        SendSyncLines(msLines)
+    -- Loot rules, in chunks so every line stays under the message size limit.
+    -- At least one (possibly empty) chunk is always sent so a cleared text syncs too.
+    do
+        local loot = EscapeSyncField(RaidAssignmentsDB.lootRules or "")
+        local lootLines, idx, pos = {}, 0, 1
+        repeat
+            idx = idx + 1
+            table.insert(lootLines, table.concat({ "LR", seq, tostring(idx), loot:sub(pos, pos + 179) }, "\t"))
+            pos = pos + 180
+        until pos > #loot
+        SendCounted(lootLines)
     end
 
-    RA.Log("DEBUG", "pushed full sync seq=%s to %s", seq, ch)
+    SendSyncLines({ table.concat({ "SYNC_END", seq, tostring(sentLines) }, "\t") })
+
+    -- Sync only finalized/accepted MS changes between leader and assistants.
+    SendSyncLines(Sync.BuildMSLines(seq, false))
+
+    RA.Log("DEBUG", "pushed full sync seq=%s rev=%d lines=%d (%s) to %s",
+        seq, Sync.rev, sentLines, isEdit and "edit" or "answer", ch)
 end
 
 pendingSyncFrame:SetScript("OnUpdate", function(self, elapsed)
-    syncTimer = syncTimer - elapsed
-    if syncTimer <= 0 then
-        self:Hide()
-        Sync.PushFull()
+    if editTimer then
+        editTimer = editTimer - elapsed
+        if editTimer <= 0 then
+            editTimer, respTimer = nil, nil   -- an edit push also covers any pending answer
+            editPending = false
+            Sync.PushFull(true)
+        end
     end
+    if respTimer then
+        respTimer = respTimer - elapsed
+        if respTimer <= 0 then
+            respTimer = nil
+            Sync.PushFull(false)
+        end
+    end
+    if not editTimer and not respTimer then self:Hide() end
 end)
 
+-- A local change (dropdown, tank, loot rules, Clear, /ras sync): pushed after a
+-- short debounce, with a new revision so it wins over older data.
 function Sync.SchedulePush()
+    if RA.UI.RefreshPreview then RA.UI.RefreshPreview() end -- keep an open Preview window current
     if not RaidAssignmentsDB or RaidAssignmentsDB.testMode or RA.IsReadOnlyMode() then return end
     if not Sync.GetAddonMessageChannel() then return end
-    syncTimer = Sync.DEBOUNCE
+    editPending = true
+    editTimer = Sync.DEBOUNCE
     pendingSyncFrame:Show()
 end
 
@@ -301,8 +727,18 @@ function Sync.HandleAddonMessage(prefix, message, channel, sender)
         if RA.UI.UpdateHeaderStatus then RA.UI.UpdateHeaderStatus() end
         if op == "HELLO" then
             Peers.BroadcastPing("ACK")
+            Sync.BroadcastInstance(true)
             if not RA.IsReadOnlyMode() and not RaidAssignmentsDB.testMode then
-                Sync.SchedulePush()
+                -- Answer only if our data is newer than the asker's (parts[4] =
+                -- their revision; absent for older clients).
+                if Sync.ShouldAnswer(tonumber(parts[4])) then
+                    Sync.ScheduleResponse()
+                end
+                -- Running MS timer: let the newcomer (or reloaded peer) catch up.
+                if RA.MS and RA.MS.IsActive and RA.MS.IsActive() and RA.MS.GetRemaining then
+                    Sync.BroadcastMSRequest(math.max(1, math.ceil(RA.MS.GetRemaining())))
+                end
+                if RA.MS and RA.MS.SchedulePushLive then RA.MS.SchedulePushLive() end
             end
         end
         return
@@ -312,15 +748,83 @@ function Sync.HandleAddonMessage(prefix, message, channel, sender)
         Peers.Record(cleanSender, "?", nil)
         if RA.UI.UpdateHeaderStatus then RA.UI.UpdateHeaderStatus() end
         if not RA.IsReadOnlyMode() and not RaidAssignmentsDB.testMode then
-            Sync.SchedulePush()
+            Sync.ScheduleResponse()
+        end
+        return
+    end
+
+    if op == "INST_REQ" then
+        -- One answer covers everybody who zoned in together.
+        if RA.PlayerIsRaidLeader() and GetTime() - (Sync.lastInstAnswerAt or -100) >= 3 then
+            Sync.lastInstAnswerAt = GetTime()
+            Sync.BroadcastInstance(true)
+        end
+        return
+    end
+
+    if op == "MS_WANT" then
+        if RA.MS and RA.MS.CanProvideList and RA.MS.CanProvideList() and SenderIsRaidLeader(cleanSender) then
+            Sync.WhisperMS(cleanSender)
         end
         return
     end
 
     -- State-mutating sync packets are only accepted from raid leader/assistant
-    -- (or party members in a 5-man group).
-    if not SenderCanPushSync(cleanSender) then
+    -- (or party members in a 5-man group). The one exception: the MS list
+    -- whispered to a just-promoted leader, which may come from the old leader
+    -- (who may no longer be an assistant).
+    local whisperedList = (channel == "WHISPER") and op and op:sub(1, 3) == "MS_"
+        and RA.MS and RA.MS.AwaitingList and RA.MS.AwaitingList()
+    if not whisperedList and not SenderCanPushSync(cleanSender) then
         RA.Log("DEBUG", "ignored sync packet (%s) from non-privileged sender %s", tostring(op), cleanSender)
+        return
+    end
+
+    if op == "INST" then
+        -- Only the raid leader's announcement counts.
+        if SenderIsRaidLeader(cleanSender) then
+            local inst = DecodeVal(parts[2])
+            if inst ~= "ICC" and inst ~= "RS" then inst = nil end
+            local prev = RA.leaderInstance
+            RA.leaderInstance = { from = cleanSender, inst = inst }
+            RA.Log("INFO", "raid leader %s is in: %s", cleanSender, inst and RA.INSTANCE_FULLNAMES[inst] or "no ICC/RS")
+            local changed = not (prev and prev.from == cleanSender and prev.inst == inst)
+            if changed and RA.UI.BuildRows and RA.UI.frame and RA.UI.frame:IsShown() then
+                RA.UI.BuildRows() -- also moves off a tab that just got locked
+            elseif changed then
+                if RA.UI.UpdateTabStates then RA.UI.UpdateTabStates() end
+                if RA.UI.RefreshPreview then RA.UI.RefreshPreview() end
+            end
+        end
+        return
+    end
+
+    if op == "MS_REQ" then
+        if RA.MS and RA.MS.NoteRemoteRequest then
+            RA.MS.NoteRemoteRequest(cleanSender, tonumber(parts[2]))
+        end
+        return
+    elseif op == "MS_CANCEL" then
+        if RA.MS and RA.MS.NoteRemoteCancel then RA.MS.NoteRemoteCancel(cleanSender, parts[2] == "1") end
+        return
+    elseif op == "MS_FIN" then
+        if RA.MS and RA.MS.NoteRemoteFinalized then RA.MS.NoteRemoteFinalized(cleanSender) end
+        return
+    elseif op == "MSE_B" then
+        stagedEdits[cleanSender] = { seq = parts[2] or "0", lines = {} }
+        return
+    elseif op == "MSE_L" then
+        local st = stagedEdits[cleanSender]
+        if st and st.seq == parts[2] and parts[3] and parts[3] ~= "" and #st.lines < 30 then
+            table.insert(st.lines, parts[3])
+        end
+        return
+    elseif op == "MSE_E" then
+        local st = stagedEdits[cleanSender]
+        if st and st.seq == parts[2] then
+            stagedEdits[cleanSender] = nil
+            if RA.MS and RA.MS.NoteRemoteEdit then RA.MS.NoteRemoteEdit(cleanSender, st.lines) end
+        end
         return
     end
 
@@ -331,7 +835,12 @@ function Sync.HandleAddonMessage(prefix, message, channel, sender)
             assignments = {},
             tanks = {},
             ms = stagedSyncs[cleanSender] and stagedSyncs[cleanSender].ms or nil,
+            rev = tonumber(parts[3]),                       -- nil from older clients
+            author = (parts[4] and parts[4] ~= "") and parts[4] or nil,
+            count = 0,                                      -- A/C/M/T/LR lines received
+            deadline = GetTime() + SYNC_WATCHDOG,
         }
+        watchFrame:Show()
     elseif op == "A" then
         local seq, key, p, t = parts[2], parts[3], parts[4], parts[5]
         local st = stagedSyncs[cleanSender]
@@ -339,7 +848,9 @@ function Sync.HandleAddonMessage(prefix, message, channel, sender)
             st.assignments[key] = {
                 player = DecodeVal(p),
                 target = DecodeVal(t),
+                atype = DecodeVal(parts[6]),
             }
+            st.count = st.count + 1
         end
     elseif op == "C" then
         local seq, key = parts[2], parts[3]
@@ -349,6 +860,7 @@ function Sync.HandleAddonMessage(prefix, message, channel, sender)
                 hymn = DecodeVal(parts[4]),
                 mtt = DecodeVal(parts[5]),
             }
+            st.count = st.count + 1
         end
     elseif op == "M" then
         local seq, key = parts[2], parts[3]
@@ -360,6 +872,7 @@ function Sync.HandleAddonMessage(prefix, message, channel, sender)
                 raider3 = DecodeVal(parts[6]),
                 raider4 = DecodeVal(parts[7]),
             }
+            st.count = st.count + 1
         end
     elseif op == "T" then
         local seq = parts[2]
@@ -376,20 +889,81 @@ function Sync.HandleAddonMessage(prefix, message, channel, sender)
                 heal5 = DecodeVal(parts[10]),
                 heal6 = DecodeVal(parts[11]),
             }
+            st.gotTanks = true
+            st.count = st.count + 1
+        end
+    elseif op == "LR" then
+        local seq, idx = parts[2], tonumber(parts[3])
+        local st = stagedSyncs[cleanSender]
+        if st and st.seq == seq and idx then
+            st.loot = st.loot or {}
+            st.loot[idx] = parts[4] or ""
+            st.count = st.count + 1
         end
     elseif op == "SYNC_END" then
         local seq = parts[2]
         local st = stagedSyncs[cleanSender]
         if st and st.seq == seq then
+            st.seq = nil -- this payload is finished, whether or not it is applied
             Peers.Record(cleanSender, nil, nil)
             if RA.UI.UpdateHeaderStatus then RA.UI.UpdateHeaderStatus() end
-            RaidAssignmentsDB.assignments = st.assignments
-            RaidAssignmentsDB.rosterTanks = st.tanks
-            st.seq = nil
-            RA.Log("INFO", "applied synced assignments from %s (seq=%s)", cleanSender, tostring(seq))
-            if RA.UI.frame and RA.UI.frame:IsShown() and not RaidAssignmentsDB.testMode and RA.UI.BuildRows then
-                RA.UI.BuildRows()
+
+            local lootText = AssembleLoot(st)
+            st.loot = nil
+            local ok, why, action = Sync.EvaluateIncoming(cleanSender, st, tonumber(parts[3]), lootText)
+            if not ok then
+                RA.Log("WARN", "ignored sync from %s (seq=%s rev=%s): %s",
+                    cleanSender, tostring(seq), tostring(st.rev), why)
+                if action == "resync" then
+                    Sync.RequestResync(cleanSender)
+                elseif action == "heal" then
+                    Sync.ScheduleResponse()   -- the sender is behind: send our newer state
+                elseif action == "settled" then
+                    respTimer = nil           -- someone already sent this revision
+                end
+            else
+                RaidAssignmentsDB.assignments = st.assignments
+                RaidAssignmentsDB.rosterTanks = st.tanks
+                if lootText then RaidAssignmentsDB.lootRules = lootText end
+                if st.rev then
+                    Sync.rev = st.rev
+                    Sync.revAuthor = st.author or cleanSender
+                end
+                respTimer = nil               -- we are up to date; no need to answer anyone
+                resyncFails[cleanSender] = nil
+                RA.Log("NOTE", "applied synced assignments from %s (seq=%s rev=%s lines=%d)",
+                    cleanSender, tostring(seq), tostring(st.rev), st.count)
+                if RA.PP and RA.PP.OnBuffChanged then
+                    RA.PP.OnBuffChanged()
+                end
+                if RA.UI.frame and RA.UI.frame:IsShown() and not RaidAssignmentsDB.testMode and RA.UI.BuildRows then
+                    RA.UI.BuildRows()
+                end
             end
+        end
+    elseif op == "ML_BEGIN" then
+        stagedLive[cleanSender] = {
+            seq = parts[2] or "0",
+            phase = parts[3] or "N",
+            accepted = (parts[4] == "1"),
+            closedAgo = tonumber(parts[5]),
+            items = {},
+        }
+        ParseFinalizeFields(stagedLive[cleanSender], parts[6], parts[7], parts[8])
+    elseif op == "ML_ITEMS" then
+        local st = stagedLive[cleanSender]
+        if st and st.seq == parts[2] then
+            for i = 3, #parts do
+                if parts[i] ~= "" then table.insert(st.items, parts[i]) end
+            end
+        end
+    elseif op == "ML_END" then
+        local st = stagedLive[cleanSender]
+        if st and st.seq == parts[2] then
+            stagedLive[cleanSender] = nil
+            Peers.Record(cleanSender, nil, nil)
+            if RA.UI.UpdateHeaderStatus then RA.UI.UpdateHeaderStatus() end
+            if RA.MS and RA.MS.ApplyLive then RA.MS.ApplyLive(st, cleanSender) end
         end
     elseif op == "MS_BEGIN" then
         local seq = parts[2] or "0"
@@ -399,8 +973,11 @@ function Sync.HandleAddonMessage(prefix, message, channel, sender)
             epoch = tonumber(parts[3]) or 0,
             accepted = (parts[4] == "1"),
             updatedBy = DecodeVal(parts[5]) or cleanSender,
+            force = (parts[6] == "1"),
+            closedAgo = tonumber(parts[7]),
             items = {},
         }
+        ParseFinalizeFields(st.ms, parts[8], parts[9], parts[10])
         stagedSyncs[cleanSender] = st
     elseif op == "MS_ITEM" then
         local seq, name, spec = parts[2], parts[3], parts[4]
