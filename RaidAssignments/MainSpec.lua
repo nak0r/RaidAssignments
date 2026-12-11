@@ -2332,6 +2332,13 @@ end
 -- Once a second: release the remote-request lock when it expires, keep the
 -- finalize countdown on screen and announce the finalize moment.
 local lockFrame = CreateFrame("Frame")
+-- Paused during combat (no per-frame work at all); it catches up once combat
+-- ends. A countdown warning that falls inside a fight is skipped.
+lockFrame:RegisterEvent("PLAYER_REGEN_DISABLED")
+lockFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
+lockFrame:SetScript("OnEvent", function(self, event)
+    if event == "PLAYER_REGEN_DISABLED" then self:Hide() else self:Show() end
+end)
 local lockAccum, wasFinal = 0, nil
 local warned, warnedFor = {}, nil
 lockFrame:SetScript("OnUpdate", function(self, elapsed)
