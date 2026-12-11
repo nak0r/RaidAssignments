@@ -192,10 +192,22 @@ end
 -- server's addon-message throttle and silently lose the lines at the end.
 local SEND_PER_TICK, SEND_INTERVAL = 2, 0.1   -- about 20 lines a second
 local sendQueue, sendQueueHead, sendQueueTail = {}, 1, 0
+-- MS list traffic (live list, accepted list, request/cancel/finalize/edit
+-- notes) has its own queue that is NOT held in combat, so MS changes reach the
+-- other addon users during a fight. It shares the same pacing budget and goes
+-- first; everything else waits for combat to end as before.
+local msQueue, msQueueHead, msQueueTail = {}, 1, 0
 local sendFrame = CreateFrame("Frame")
 sendFrame:Hide()
 local sendTimer = 0
 local heldLines = {} -- lines queued during combat (no duplicates while held)
+
+-- MS_* (accepted list, request, cancel, finalize, want), ML_* (live list) and
+-- MSE_* (edit notes) lines.
+function Sync.IsMSLine(line)
+    if type(line) ~= "string" then return false end
+    return line:find("^MS_") ~= nil or line:find("^ML_") ~= nil or line:find("^MSE_") ~= nil
+end
 
 -- A whisper can sit in the queue (e.g. through a fight); by the time it goes out
 -- the target may have logged off or left. Whispering them then prints "No player
@@ -209,42 +221,69 @@ local function WhisperTargetOnline(target)
     return false
 end
 
--- During combat the queue is held and sent after combat (see RA.RunAfterCombat).
+-- During combat the main queue is held and sent after combat (see
+-- RA.RunAfterCombat); the MS queue keeps going.
 local function StartSending()
-    if RA.InCombat() then
-        RA.RunAfterCombat("send", function() if sendQueue[sendQueueHead] then sendFrame:Show() end end, 90)
-    else
+    if msQueue[msQueueHead] then
         sendFrame:Show()
+    elseif sendQueue[sendQueueHead] then
+        if RA.InCombat() then
+            RA.RunAfterCombat("send", function() if sendQueue[sendQueueHead] then sendFrame:Show() end end, 90)
+        else
+            sendFrame:Show()
+        end
+    end
+end
+
+local function SendItem(item)
+    if item.ch ~= "WHISPER" or WhisperTargetOnline(item.target) then
+        pcall(SendAddonMessage, Sync.PREFIX, item.line, item.ch, item.target)
     end
 end
 
 sendFrame:SetScript("OnUpdate", function(self, elapsed)
-    if RA.InCombat() then
-        self:Hide()
-        StartSending()
-        return
-    end
     sendTimer = sendTimer - elapsed
     if sendTimer > 0 then return end
     sendTimer = SEND_INTERVAL
-    for _ = 1, SEND_PER_TICK do
-        local item = sendQueue[sendQueueHead]
+    local inCombat = RA.InCombat()
+    local budget = SEND_PER_TICK
+    while budget > 0 do
+        local item = msQueue[msQueueHead]
         if not item then break end
-        sendQueue[sendQueueHead] = nil
-        sendQueueHead = sendQueueHead + 1
-        if item.ch ~= "WHISPER" or WhisperTargetOnline(item.target) then
-            pcall(SendAddonMessage, Sync.PREFIX, item.line, item.ch, item.target)
+        msQueue[msQueueHead] = nil
+        msQueueHead = msQueueHead + 1
+        SendItem(item)
+        budget = budget - 1
+    end
+    if not msQueue[msQueueHead] then
+        msQueue, msQueueHead, msQueueTail = {}, 1, 0
+    end
+    if not inCombat then
+        while budget > 0 do
+            local item = sendQueue[sendQueueHead]
+            if not item then break end
+            sendQueue[sendQueueHead] = nil
+            sendQueueHead = sendQueueHead + 1
+            SendItem(item)
+            budget = budget - 1
+        end
+        if not sendQueue[sendQueueHead] then
+            sendQueue, sendQueueHead, sendQueueTail = {}, 1, 0
+            heldLines = {}
         end
     end
-    if not sendQueue[sendQueueHead] then
-        sendQueue, sendQueueHead, sendQueueTail = {}, 1, 0
-        heldLines = {}
-        self:Hide()
-    end
+    if msQueue[msQueueHead] then return end
+    self:Hide()
+    if sendQueue[sendQueueHead] then StartSending() end -- in combat: held until it ends
 end)
 
 local function Enqueue(line, ch, target)
     if #line > 250 then return end
+    if Sync.IsMSLine(line) then
+        msQueueTail = msQueueTail + 1
+        msQueue[msQueueTail] = { line = line, ch = ch, target = target }
+        return
+    end
     if RA.InCombat() then
         -- The same line queued twice during combat (HELLO, REQ_SYNC, INST...) is sent once.
         local key = ch .. "\001" .. tostring(target or "") .. "\001" .. line
@@ -255,12 +294,13 @@ local function Enqueue(line, ch, target)
     sendQueue[sendQueueTail] = { line = line, ch = ch, target = target }
 end
 
--- Every addon message goes through here: paced, and held during combat.
+-- Every addon message goes through here: paced, and held during combat
+-- (except MS list traffic, see msQueue).
 function Sync.Send(line, ch, target)
     ch = ch or Sync.GetAddonMessageChannel()
     if not ch or not line then return end
     Enqueue(line, ch, target)
-    if sendQueue[sendQueueHead] then StartSending() end
+    StartSending()
 end
 
 local function SendSyncLines(lines, chOverride, target)
@@ -269,7 +309,7 @@ local function SendSyncLines(lines, chOverride, target)
     for _, line in ipairs(lines) do
         Enqueue(line, ch, target)
     end
-    if sendQueue[sendQueueHead] then StartSending() end
+    StartSending()
 end
 
 local function EscapeSyncField(s)
@@ -389,13 +429,8 @@ end
 function Sync.PushLive(snap)
     if not RaidAssignmentsDB or RaidAssignmentsDB.testMode or RA.IsReadOnlyMode() then return end
     if type(snap) ~= "table" then return end
-    if RA.InCombat() then
-        -- Send the list as it is after combat, not this snapshot.
-        RA.RunAfterCombat("mslive", function()
-            if RA.MS and RA.MS.SchedulePushLive then RA.MS.SchedulePushLive() end
-        end, 65)
-        return
-    end
+    -- Sent in combat too (MS lines bypass the combat hold), so peers see MS
+    -- changes during a fight.
     local ch = Sync.GetAddonMessageChannel()
     if not ch then return end
     syncSeq = syncSeq + 1
