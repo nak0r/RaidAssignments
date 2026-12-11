@@ -33,6 +33,7 @@ local bossNames = {}       -- names of bosses seen this raid (used to spot boss 
 local lastBossTime = 0     -- last time a boss fight started or ended (for auto loot)
 local scanAcc, endAcc = 0, 0
 local autoLootUntil = 0    -- accept BoP confirmations until this time
+local events = CreateFrame("Frame") -- event handler; its OnUpdate only runs while there is work
 
 -- Items blacklisted by default (can be removed in the Pug Tools tab): id, name, quality.
 local DEFAULT_BLACKLIST = {
@@ -69,6 +70,7 @@ end
 
 local function Schedule(tag, delay, fn)
     timers[tag] = { at = GetTime() + math.max(0, delay or 0), fn = fn }
+    events:Show()
 end
 
 local function Cancel(tag) timers[tag] = nil end
@@ -148,7 +150,13 @@ function Loot.StatusText()
 end
 
 local function NotifyStatus()
-    if Loot.onStatus then Loot.onStatus() end
+    if not Loot.onStatus then return end
+    if RA.InCombat() then
+        -- Only refreshes panel text and locks: once, after combat.
+        RA.RunAfterCombat("lootstatus", function() Loot.onStatus() end, 30)
+        return
+    end
+    Loot.onStatus()
 end
 
 -- Re-apply a configured loot threshold a second after a swap (2 = Uncommon ... 4 = Epic).
@@ -216,7 +224,18 @@ end
 
 -- Boss detection (boss1-boss4 + worldboss target fallback) -----------------
 
-local events = CreateFrame("Frame")
+-- Boss detection only runs during combat when something uses it: this client
+-- is the raid leader with a loot swap turned on, or auto loot is turned on
+-- (whoever ends up master looter needs to know a boss was fought). Otherwise
+-- the Loot Changer does no work at all in combat.
+local function NeedsDetection()
+    if RaidAssignmentsDB and RaidAssignmentsDB.testMode then return false end
+    if not RA.InRaid() then return false end
+    local c = Cfg()
+    if not c then return false end
+    if c.autoLoot then return true end
+    return (c.masterEnabled or c.groupEnabled) and CanChangeMethod() or false
+end
 
 local function TrackBossUnit(unit)
     if not UnitExists(unit) or UnitIsDead(unit) then return false end
@@ -513,13 +532,15 @@ events:RegisterEvent("LOOT_OPENED")
 events:RegisterEvent("LOOT_BIND_CONFIRM")
 events:SetScript("OnEvent", function(self, event, ...)
     if event == "PLAYER_REGEN_DISABLED" then
-        state.inCombat = true
         state.waitEnd = false
+        if not NeedsDetection() then return end
+        state.inCombat = true
         scanAcc = 0
+        self:Show()
         if ScanForBosses() and not state.boss then OnBossEngaged() end
     elseif event == "PLAYER_REGEN_ENABLED" then
         state.inCombat = false
-        if state.boss then state.waitEnd = true; endAcc = 0 end
+        if state.boss then state.waitEnd = true; endAcc = 0; self:Show() end
     elseif event == "COMBAT_LOG_EVENT_UNFILTERED" then
         local _, subevent, _, _, _, destGUID = ...
         if subevent == "UNIT_DIED" and state.alive[destGUID] then
@@ -565,5 +586,8 @@ events:SetScript("OnUpdate", function(self, elapsed)
             -- We left combat; the encounter is over once nobody in the raid is fighting.
             if not AnyoneInCombat() then OnBossEnded(false) end
         end
+    end
+    if not next(timers) and not state.inCombat and not state.waitEnd then
+        self:Hide() -- nothing to do: no per-frame work until the next fight or timer
     end
 end)

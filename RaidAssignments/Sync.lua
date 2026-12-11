@@ -59,13 +59,19 @@ function Sync.GetAddonMessageChannel()
     return nil
 end
 
-function Peers.BroadcastPing(kind)
+-- target set: whisper the ping to that player only (used for ACK, so a HELLO
+-- gets one small answer per peer instead of every peer broadcasting to the raid).
+function Peers.BroadcastPing(kind, target)
     local ch = Sync.GetAddonMessageChannel()
     if not ch then return end
     local ver = tostring(GetAddOnMetadata(ADDON, "Version") or "0.0.0")
     local _, playerClass = UnitClass("player")
-    pcall(SendAddonMessage, Sync.PREFIX,
-        (kind or "HELLO") .. "\t" .. ver .. "\t" .. tostring(playerClass or "") .. "\t" .. tostring(Sync.rev or 0), ch)
+    local line = (kind or "HELLO") .. "\t" .. ver .. "\t" .. tostring(playerClass or "") .. "\t" .. tostring(Sync.rev or 0)
+    if target and target ~= "" then
+        Sync.Send(line, "WHISPER", target)
+    else
+        Sync.Send(line, ch)
+    end
 end
 
 function Peers.Record(sender, ver, classToken)
@@ -189,7 +195,23 @@ local sendQueue, sendQueueHead, sendQueueTail = {}, 1, 0
 local sendFrame = CreateFrame("Frame")
 sendFrame:Hide()
 local sendTimer = 0
+local heldLines = {} -- lines queued during combat (no duplicates while held)
+
+-- During combat the queue is held and sent after combat (see RA.RunAfterCombat).
+local function StartSending()
+    if RA.InCombat() then
+        RA.RunAfterCombat("send", function() if sendQueue[sendQueueHead] then sendFrame:Show() end end, 90)
+    else
+        sendFrame:Show()
+    end
+end
+
 sendFrame:SetScript("OnUpdate", function(self, elapsed)
+    if RA.InCombat() then
+        self:Hide()
+        StartSending()
+        return
+    end
     sendTimer = sendTimer - elapsed
     if sendTimer > 0 then return end
     sendTimer = SEND_INTERVAL
@@ -202,20 +224,38 @@ sendFrame:SetScript("OnUpdate", function(self, elapsed)
     end
     if not sendQueue[sendQueueHead] then
         sendQueue, sendQueueHead, sendQueueTail = {}, 1, 0
+        heldLines = {}
         self:Hide()
     end
 end)
+
+local function Enqueue(line, ch, target)
+    if #line > 250 then return end
+    if RA.InCombat() then
+        -- The same line queued twice during combat (HELLO, REQ_SYNC, INST...) is sent once.
+        local key = ch .. "\001" .. tostring(target or "") .. "\001" .. line
+        if heldLines[key] then return end
+        heldLines[key] = true
+    end
+    sendQueueTail = sendQueueTail + 1
+    sendQueue[sendQueueTail] = { line = line, ch = ch, target = target }
+end
+
+-- Every addon message goes through here: paced, and held during combat.
+function Sync.Send(line, ch, target)
+    ch = ch or Sync.GetAddonMessageChannel()
+    if not ch or not line then return end
+    Enqueue(line, ch, target)
+    if sendQueue[sendQueueHead] then StartSending() end
+end
 
 local function SendSyncLines(lines, chOverride, target)
     local ch = chOverride or Sync.GetAddonMessageChannel()
     if not ch then return end
     for _, line in ipairs(lines) do
-        if #line <= 250 then
-            sendQueueTail = sendQueueTail + 1
-            sendQueue[sendQueueTail] = { line = line, ch = ch, target = target }
-        end
+        Enqueue(line, ch, target)
     end
-    if sendQueue[sendQueueHead] then sendFrame:Show() end
+    if sendQueue[sendQueueHead] then StartSending() end
 end
 
 local function EscapeSyncField(s)
@@ -275,7 +315,7 @@ end
 function Sync.BroadcastMSWant()
     local ch = Sync.GetAddonMessageChannel()
     if not ch then return end
-    pcall(SendAddonMessage, Sync.PREFIX, "MS_WANT", ch)
+    Sync.Send("MS_WANT", ch)
 end
 
 function Sync.WhisperMS(target)
@@ -290,14 +330,14 @@ end
 function Sync.BroadcastMSRequest(seconds)
     local ch = Sync.GetAddonMessageChannel()
     if not ch then return end
-    pcall(SendAddonMessage, Sync.PREFIX, "MS_REQ\t" .. tostring(seconds or 60), ch)
+    Sync.Send("MS_REQ\t" .. tostring(seconds or 60), ch)
 end
 
 -- The list was finalized with the Finalize List button.
 function Sync.BroadcastMSFinalized()
     local ch = Sync.GetAddonMessageChannel()
     if not ch then return end
-    pcall(SendAddonMessage, Sync.PREFIX, "MS_FIN", ch)
+    Sync.Send("MS_FIN", ch)
 end
 
 -- The raid leader edited and re-accepted an already finalized list: send the
@@ -317,7 +357,7 @@ end
 function Sync.BroadcastMSCancel(kept)
     local ch = Sync.GetAddonMessageChannel()
     if not ch then return end
-    pcall(SendAddonMessage, Sync.PREFIX, "MS_CANCEL\t" .. (kept and "1" or "0"), ch)
+    Sync.Send("MS_CANCEL\t" .. (kept and "1" or "0"), ch)
 end
 
 -- Push only the accepted MS list (small), used right after Accept Changes.
@@ -335,6 +375,13 @@ end
 function Sync.PushLive(snap)
     if not RaidAssignmentsDB or RaidAssignmentsDB.testMode or RA.IsReadOnlyMode() then return end
     if type(snap) ~= "table" then return end
+    if RA.InCombat() then
+        -- Send the list as it is after combat, not this snapshot.
+        RA.RunAfterCombat("mslive", function()
+            if RA.MS and RA.MS.SchedulePushLive then RA.MS.SchedulePushLive() end
+        end, 65)
+        return
+    end
     local ch = Sync.GetAddonMessageChannel()
     if not ch then return end
     syncSeq = syncSeq + 1
@@ -448,7 +495,7 @@ function Sync.BroadcastInstance(force)
     local inst = RA.CurrentRaidInstance() or "-"
     if not force and lastSentLeader and lastSentInst == inst then return end
     lastSentInst, lastSentLeader = inst, true
-    pcall(SendAddonMessage, Sync.PREFIX, "INST\t" .. inst, ch)
+    Sync.Send("INST\t" .. inst, ch)
     RA.Log("DEBUG", "announced leader instance: %s", inst)
 end
 
@@ -460,7 +507,7 @@ function Sync.RequestInstance()
     if not ch or RA.PlayerIsRaidLeader() then return end
     if GetTime() - lastInstReqAt < 5 then return end
     lastInstReqAt = GetTime()
-    pcall(SendAddonMessage, Sync.PREFIX, "INST_REQ", ch)
+    Sync.Send("INST_REQ", ch)
 end
 
 function Sync.ResetSession()
@@ -486,7 +533,7 @@ function Sync.RequestAfterLoading()
     if not ch or not RA.IsReadOnlyMode() then return end
     if GetTime() - lastLoadReqAt < 10 then return end
     lastLoadReqAt = GetTime()
-    pcall(SendAddonMessage, Sync.PREFIX, "REQ_SYNC", ch)
+    Sync.Send("REQ_SYNC", ch)
     RA.Log("DEBUG", "requested a fresh sync after a loading screen")
 end
 
@@ -514,7 +561,7 @@ function Sync.RequestResync(sender)
     lastResyncAt = now
     local ch = Sync.GetAddonMessageChannel()
     if ch then
-        pcall(SendAddonMessage, Sync.PREFIX, "REQ_SYNC", ch)
+        Sync.Send("REQ_SYNC", ch)
         RA.Log("DEBUG", "requested a fresh sync (attempt %d)", fails)
     end
 end
@@ -607,10 +654,30 @@ end
 
 -- isEdit = true: a local change (or an explicit /ras sync): gets a new, higher
 -- revision so it wins. false: answering a request: sends the current revision.
+local heldEdit = false -- a local edit is waiting for combat to end
+
 function Sync.PushFull(isEdit)
     if not RaidAssignmentsDB or RaidAssignmentsDB.testMode or RA.IsReadOnlyMode() then return end
     local ch = Sync.GetAddonMessageChannel()
     if not ch then return end
+    if RA.InCombat() then
+        -- Build nothing during combat. After combat, an edit is pushed once
+        -- (however many changes were made); an answer to a request goes back
+        -- through ScheduleResponse so peers still stagger and stand down.
+        heldEdit = heldEdit or (isEdit and true or false)
+        RA.RunAfterCombat("pushfull", function()
+            local edit = heldEdit
+            heldEdit = false
+            if edit then
+                respTimer = nil -- the edit push also answers any pending request
+                Sync.PushFull(true)
+            else
+                Sync.ScheduleResponse()
+            end
+        end, 60)
+        RA.Log("DEBUG", "in combat: %s held until combat ends", isEdit and "edit push" or "sync answer")
+        return
+    end
 
     local me = RA.StripRealm(UnitName("player")) or "?"
     if isEdit then
@@ -768,7 +835,7 @@ function Sync.HandleAddonMessage(prefix, message, channel, sender)
         Peers.Record(cleanSender, parts[2], parts[3])
         if RA.UI.UpdateHeaderStatus then RA.UI.UpdateHeaderStatus() end
         if op == "HELLO" then
-            Peers.BroadcastPing("ACK")
+            Peers.BroadcastPing("ACK", sender) -- whispered to the HELLO sender only
             Sync.BroadcastInstance(true)
             if not RA.IsReadOnlyMode() and not RaidAssignmentsDB.testMode then
                 -- Answer only if our data is newer than the asker's (parts[4] =
