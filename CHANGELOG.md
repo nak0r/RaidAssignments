@@ -2,6 +2,20 @@
 
 All notable changes to RaidAssignments (WotLK 3.3.5a).
 
+## v0.9.16
+### Changed
+- **MS spec detection:** new default aliases: `bdk` (Blood Tank), `fdk` (Frost DK), `arp` (Arp Ret), `retri` (Retribution), `disco` (Discipline), and `tank` for Blood Tank, Feral Tank, Protection Paladin and Protection Warrior (each class gets its own tank spec). `sin` no longer matches Assassination. Existing spec lists get these changes once, automatically; your own aliases are kept and specs you deleted are not brought back. No need to click **Reset Defaults**.
+- **Loot Changer - swap to Group Loot:** the default delay is now 25 seconds (was 10). A saved delay of 10 is raised to 25 once; any other value you set is kept.
+- **No addon work during combat:** syncs (sending and receiving), group/zone refreshes, Loot Changer status updates and automatic PallyPower pushes now wait until 2 seconds after combat ends (a quick re-pull keeps them waiting). Changes made during a fight reach other users right after it, as one sync. Other addons' messages (boss mods) are ignored before any work. The Loot Changer only watches for bosses when the raid leader has a loot swap on, or auto loot is on, and its timers no longer run when idle. A 120/60 second MS finalize warning that falls inside a fight is skipped.
+- **Less sync traffic:** only a player who just joined (or reloaded into) the raid announces themselves, and the other addon users whisper their reply to that player instead of sending it to the whole raid. With 10 addon users a join went from about 110 messages to about 10. Works with older versions.
+- **Fewer duplicate syncs:** a sync answer held back by combat is dropped if another addon user (for example one on an older version) already sent the same data during the fight. A whispered reply that waited through a fight is dropped if its recipient has since logged off or left the raid, so no "No player named ... is currently playing" message.
+
+### New
+- **Loot Changer - wait for a dead master looter:** if the master looter is dead when the swap to Group Loot is due (for example a wipe right after a kill), the swap waits until they are alive again, then waits the full delay so they can run back and loot the boss. A dead raid leader only holds the swap if they are the master looter. The swap stops waiting after 3 minutes, and a new boss pull still cancels it.
+
+### Fixed
+- **PallyPower auto-sync skipped in combat:** an automatic push that came up during combat was dropped without a message, so PallyPower stayed out of date until the next change. It now runs once combat ends.
+
 ## v0.9.15
 ### Fixed
 - **Syncs failing in a full raid:** a full sync sent a line for every assignment slot, including the empty ones (about 50 lines, most of them empty). In a busy raid some lines were lost on the way, and a sync with one missing line is thrown away, so read-only members often never got the leader's assignments. Empty slots are no longer sent (a typical sync is now under 10 lines; receivers already treat a missing slot as empty), and sync lines go out at about 20 a second instead of 40.

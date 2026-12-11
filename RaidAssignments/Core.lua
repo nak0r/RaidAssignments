@@ -28,7 +28,8 @@ RA.defaults = {
         masterLooter = "",     -- preconfigured master looter (character name)
         masterDelay = 3,       -- seconds after boss combat starts
         groupEnabled = false,  -- swap back to Group Loot after boss combat ends
-        groupDelay = 10,       -- seconds after boss combat ends
+        groupDelay = 25,       -- seconds after boss combat ends (waits while the master looter is dead)
+        groupDelayUpdated = false, -- one-time update: a saved groupDelay of 10 (the old default) was raised to 25
         masterThreshold = 0,   -- loot threshold after swapping to master (0 = don't change, 2 Uncommon, 3 Rare, 4 Epic)
         groupThreshold = 0,    -- loot threshold after swapping to group (0 = don't change)
         autoLoot = false,      -- master looter auto loots boss loot
@@ -1528,3 +1529,64 @@ function RA.PostMSChanges()
     RA.StartSendCooldown()
     RA.Deliver(lines)
 end
+
+-- Combat gate ---------------------------------------------------------------
+-- Nothing that can wait runs during combat: addon messages (in and out), group
+-- refreshes and PallyPower pushes are held and handled after combat instead.
+-- RA.RunAfterCombat(key, fn, order) queues fn once per key (a later call with
+-- the same key replaces the earlier one) and runs the queue in `order` (lower
+-- first) a short moment after combat ends, so a quick re-pull keeps waiting.
+
+local AFTER_COMBAT_DELAY = 2 -- seconds out of combat before held work runs
+local afterCombat = {}       -- [key] = { fn = function, order = number }
+local afterCombatFrame = CreateFrame("Frame")
+afterCombatFrame:Hide()
+local afterCombatWait = 0
+
+function RA.InCombat()
+    return (InCombatLockdown and InCombatLockdown()) and true or false
+end
+
+function RA.RunAfterCombat(key, fn, order)
+    afterCombat[key] = { fn = fn, order = order or 50 }
+    if not RA.InCombat() and not afterCombatFrame:IsShown() then
+        -- Already out of combat (e.g. queued right at combat end): run soon.
+        afterCombatWait = AFTER_COMBAT_DELAY
+        afterCombatFrame:Show()
+    end
+end
+
+local function FlushAfterCombat()
+    local list = {}
+    for key, item in pairs(afterCombat) do
+        list[#list + 1] = { key = key, fn = item.fn, order = item.order }
+        afterCombat[key] = nil
+    end
+    table.sort(list, function(a, b)
+        if a.order ~= b.order then return a.order < b.order end
+        return a.key < b.key
+    end)
+    if #list > 0 then RA.Log("DEBUG", "combat ended: running %d held task(s)", #list) end
+    for _, item in ipairs(list) do
+        local ok, err = pcall(item.fn)
+        if not ok then RA.Log("ERROR", "after-combat task %s failed: %s", tostring(item.key), tostring(err)) end
+    end
+end
+
+afterCombatFrame:SetScript("OnUpdate", function(self, elapsed)
+    if RA.InCombat() then self:Hide(); return end
+    afterCombatWait = afterCombatWait - elapsed
+    if afterCombatWait > 0 then return end
+    self:Hide()
+    FlushAfterCombat()
+end)
+afterCombatFrame:SetScript("OnEvent", function(self, event)
+    if event == "PLAYER_REGEN_DISABLED" then
+        self:Hide() -- back in combat: keep holding
+    elseif next(afterCombat) then
+        afterCombatWait = AFTER_COMBAT_DELAY
+        self:Show()
+    end
+end)
+afterCombatFrame:RegisterEvent("PLAYER_REGEN_DISABLED")
+afterCombatFrame:RegisterEvent("PLAYER_REGEN_ENABLED")

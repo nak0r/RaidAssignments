@@ -1326,8 +1326,8 @@ do
     local endLabel = pugPanel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     endLabel:SetPoint("TOPLEFT", 340, lcY - 84)
     endLabel:SetText("Swap after")
-    local endEdit = MakeLCNumber("RaidAssignmentsLootEndEdit", 408, lcY - 80, "groupDelay", 0, 300, 10,
-        "Seconds after boss combat ends", "0 - 300 seconds. Leave enough time to loot the boss as Master Looter.")
+    local endEdit = MakeLCNumber("RaidAssignmentsLootEndEdit", 408, lcY - 80, "groupDelay", 0, 300, 25,
+        "Seconds after boss combat ends", "0 - 300 seconds (default 25). Leave enough time to loot the boss as Master Looter. While the master looter is dead the swap waits, and the full delay starts again once they are alive (for a wipe right after a kill). It stops waiting after 3 minutes.")
     local endLabel2 = pugPanel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     endLabel2:SetPoint("LEFT", endEdit, "RIGHT", 8, 0)
     endLabel2:SetText("sec. after combat ends")
@@ -2893,7 +2893,7 @@ local function Toggle()
         RA.ApplySolidBlackWindow(frame, "DIALOG")
         Peers.BroadcastPing("HELLO")
         if RA.IsReadOnlyMode() and Sync.GetAddonMessageChannel() then
-            pcall(SendAddonMessage, Sync.PREFIX, "REQ_SYNC", Sync.GetAddonMessageChannel())
+            Sync.Send("REQ_SYNC")
         end
         UI.BuildRows()
         frame:Show()
@@ -2979,7 +2979,7 @@ SlashCmdList["RAIDASSIGNMENTS"] = function(msg)
         if RA.IsReadOnlyMode() then
             local ch = Sync.GetAddonMessageChannel()
             if ch then
-                pcall(SendAddonMessage, Sync.PREFIX, "REQ_SYNC", ch)
+                Sync.Send("REQ_SYNC", ch)
                 RA.Notice("Requested assignment sync from raid leader/assistants.")
             else
                 RA.Notice("You are not in a raid.")
@@ -3032,7 +3032,7 @@ local function SyncGroupStateNow(announceJoin)
         -- A client that just joined a raid asks the group for its current settings;
         -- read-only members always ask. Leaders/assistants holding data answer.
         if (needJoinSync or RA.IsReadOnlyMode()) and Sync.GetAddonMessageChannel() then
-            pcall(SendAddonMessage, Sync.PREFIX, "REQ_SYNC", Sync.GetAddonMessageChannel())
+            Sync.Send("REQ_SYNC")
         end
         needJoinSync = false
     end
@@ -3056,6 +3056,14 @@ rosterSettleFrame:SetScript("OnUpdate", function(self, elapsed)
     rosterSettleDelay = rosterSettleDelay - elapsed
     if rosterSettleDelay <= 0 then
         self:Hide()
+        if RA.InCombat() then
+            -- Settle again once combat is over (same work, done once).
+            RA.RunAfterCombat("settle", function()
+                rosterSettleDelay = 0
+                rosterSettleFrame:Show()
+            end, 15)
+            return
+        end
         SyncGroupStateNow(false)
         if instRequestPending then
             instRequestPending = false
@@ -3140,7 +3148,32 @@ events:RegisterEvent("CHAT_MSG_RAID")
 events:RegisterEvent("CHAT_MSG_RAID_LEADER")
 events:RegisterEvent("PLAYER_DIFFICULTY_CHANGED")
 events:RegisterEvent("ZONE_CHANGED_NEW_AREA")
-events:SetScript("OnEvent", function(self, event, arg1, arg2, arg3, arg4)
+-- Addon messages that arrive during combat are kept (in order) and handled
+-- after combat. Only this addon's prefix is kept; other addons' traffic (boss
+-- mods etc.) is ignored before any work is done.
+local MAX_HELD_INBOUND = 400
+local heldInbound = {}
+local heldInboundDropped = false
+
+local function ReplayInbound()
+    local list = heldInbound
+    heldInbound = {}
+    local dropped = heldInboundDropped
+    heldInboundDropped = false
+    UpdateGroupMembership() -- process a join before exchanging any data
+    for _, m in ipairs(list) do
+        local ok, err = pcall(Sync.HandleAddonMessage, m[1], m[2], m[3], m[4])
+        if not ok then RA.Log("ERROR", "held addon message failed: %s", tostring(err)) end
+    end
+    if dropped then
+        -- Too much arrived during combat to keep; ask for a fresh copy instead.
+        RA.Log("WARN", "addon messages dropped during combat; requesting a fresh sync")
+        if Sync.GetAddonMessageChannel() then Sync.Send("REQ_SYNC") end
+    end
+end
+
+local OnEvent
+OnEvent = function(self, event, arg1, arg2, arg3, arg4)
     -- Every addon fires ADDON_LOADED; ignore all but this addon's own so other
     -- addons loading never triggers a group refresh / window rebuild.
     if event == "ADDON_LOADED" and arg1 ~= ADDON then return end
@@ -3172,6 +3205,10 @@ events:SetScript("OnEvent", function(self, event, arg1, arg2, arg3, arg4)
         rosterSettleDelay = 2
         rosterSettleFrame:Show()
     elseif event == "PLAYER_DIFFICULTY_CHANGED" or event == "ZONE_CHANGED_NEW_AREA" then
+        if RA.InCombat() then
+            RA.RunAfterCombat("zone", function() OnEvent(self, event) end, 12)
+            return
+        end
         UI.UpdateTitleIndicator() -- raid size/difficulty in the title bar
         -- Instance-aware tabs / info screen (its Raid line shows the difficulty):
         -- rebuild once the zone / difficulty has settled.
@@ -3184,12 +3221,28 @@ events:SetScript("OnEvent", function(self, event, arg1, arg2, arg3, arg4)
             RaidAssignmentsDB.wasInGroup = (GetNumRaidMembers() or 0) > 0
         end
     elseif event == "CHAT_MSG_ADDON" then
+        if arg1 ~= Sync.PREFIX then return end -- not ours: no work at all
+        if RA.InCombat() then
+            if #heldInbound < MAX_HELD_INBOUND then
+                heldInbound[#heldInbound + 1] = { arg1, arg2, arg3, arg4 }
+            else
+                heldInboundDropped = true
+            end
+            RA.RunAfterCombat("inbound", ReplayInbound, 20)
+            return
+        end
         UpdateGroupMembership() -- process a join before exchanging any data
         Sync.HandleAddonMessage(arg1, arg2, arg3, arg4)
     elseif event == "CHAT_MSG_RAID" or event == "CHAT_MSG_RAID_LEADER" then
         -- arg1 = message, arg2 = sender
         if not RaidAssignmentsDB.testMode then MS.HandleChat(arg1, arg2) end
     else
+        if RA.InCombat() then
+            -- Roster changes during combat (joins, leaves, disconnects, rank or
+            -- subgroup moves) are handled once, after combat.
+            RA.RunAfterCombat("roster", function() OnEvent(self, "RAID_ROSTER_UPDATE") end, 10)
+            return
+        end
         local size = GetNumRaidMembers() or 0
         -- Test mode is solo-only: joining a raid switches it off.
         if RaidAssignmentsDB.testMode and GetNumRaidMembers() > 0 and UI.ForceTestModeOff then
@@ -3202,13 +3255,17 @@ events:SetScript("OnEvent", function(self, event, arg1, arg2, arg3, arg4)
         else
             MS.NoteLeaderState(nil)
         end
-        local joinedOrChanged = (size ~= lastGroupSize)
-        if joinedOrChanged then
+        -- Only a client that just joined (or reloaded into) the raid says HELLO;
+        -- everyone else hears it and whispers an ACK back. Other members coming
+        -- and going need no traffic from us.
+        local justJoined = size > 0 and (lastGroupSize == nil or lastGroupSize == 0)
+        if size ~= lastGroupSize then
             lastGroupSize = size
             RA.Log("DEBUG", "group changed (%s): size=%d", event, size)
         end
-        SyncGroupStateNow(joinedOrChanged and size > 0)
+        SyncGroupStateNow(justJoined)
         rosterSettleDelay = 0.25
         rosterSettleFrame:Show()
     end
-end)
+end
+events:SetScript("OnEvent", OnEvent)

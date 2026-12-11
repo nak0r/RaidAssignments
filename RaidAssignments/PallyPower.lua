@@ -402,6 +402,12 @@ end)
 
 -- silent = true suppresses chat notices when triggered automatically
 function PP.ApplyToPallyPower(silent)
+    if silent and RA.InCombat() then
+        -- Automatic push during combat: do it once combat ends instead of skipping it.
+        RA.RunAfterCombat("pallypower", function() PP.ApplyToPallyPower(true) end, 50)
+        RA.Log("INFO", "PallyPower auto-sync held until combat ends")
+        return false
+    end
     local ok, reason = PP.CanPush()
     if not ok then
         if not silent then

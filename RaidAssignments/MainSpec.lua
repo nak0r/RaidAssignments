@@ -39,15 +39,15 @@ MS.GetEditWindow = MSEditWindow
 local DEFAULT_SPEC_CANDIDATES = {
     -- Death Knight
     { spec = "Blood DPS",   aliases = { "blood dps" }, class = "DEATHKNIGHT" },
-    { spec = "Blood Tank",  aliases = { "blood tank", "blood" }, class = "DEATHKNIGHT" },
-    { spec = "Frost",       aliases = { "frost", "frost dps" }, class = "DEATHKNIGHT" },
+    { spec = "Blood Tank",  aliases = { "bdk", "tank", "blood tank", "blood" }, class = "DEATHKNIGHT" },
+    { spec = "Frost",       aliases = { "fdk", "frost", "frost dps" }, class = "DEATHKNIGHT" },
     { spec = "Frost Tank",  aliases = { "frost tank" }, class = "DEATHKNIGHT" },
     { spec = "Unholy",      aliases = { "unholy dps", "unholy", "udk", "uh dk" }, class = "DEATHKNIGHT" },
 
     -- Druid
     { spec = "Balance",     aliases = { "balance", "boomkin", "boomy", "moonkin", "boomie" }, class = "DRUID" },
     { spec = "Feral DPS",   aliases = { "feral", "feral dps", "feral cat", "cat", "kitty" }, class = "DRUID" },
-    { spec = "Feral Tank",  aliases = { "feral tank", "bear", "feral bear" }, class = "DRUID" },
+    { spec = "Feral Tank",  aliases = { "tank", "feral tank", "bear", "feral bear" }, class = "DRUID" },
     { spec = "Restoration", aliases = { "restoration", "resto", "resto druid", "tree" }, class = "DRUID" },
 
     -- Mage
@@ -55,18 +55,18 @@ local DEFAULT_SPEC_CANDIDATES = {
     { spec = "Fire",        aliases = { "fire", "fire mage", "ffb", "frostfire" }, class = "MAGE" },
 
     -- Paladin
-    { spec = "Arp Ret",     aliases = { "arp ret", "frostbrood", "aldriana" }, class = "PALADIN" },
+    { spec = "Arp Ret",     aliases = { "arp", "arp ret", "frostbrood", "aldriana" }, class = "PALADIN" },
     { spec = "Holy",        aliases = { "holy", "hpal", "holy pally", "holy paladin" }, class = "PALADIN" },
-    { spec = "Protection",  aliases = { "protection", "prot", "prot pally", "prot paladin", "paladin tank" }, class = "PALADIN" },
-    { spec = "Retribution", aliases = { "retribution", "ret", "ret pally", "ret paladin" }, class = "PALADIN" },
+    { spec = "Protection",  aliases = { "tank", "protection", "prot", "prot pally", "prot paladin", "paladin tank" }, class = "PALADIN" },
+    { spec = "Retribution", aliases = { "retribution", "ret", "ret pally", "ret paladin", "retri" }, class = "PALADIN" },
 
     -- Priest
-    { spec = "Discipline",  aliases = { "discipline", "disc", "disc priest" }, class = "PRIEST" },
+    { spec = "Discipline",  aliases = { "discipline", "disc", "disc priest", "disco" }, class = "PRIEST" },
     { spec = "Holy",        aliases = { "holy", "hpriest", "holy priest" }, class = "PRIEST" },
     { spec = "Shadow",      aliases = { "shadow", "spriest", "sp", "shadow priest" }, class = "PRIEST" },
 
     -- Rogue
-    { spec = "Assassination", aliases = { "assassination", "mut", "mutilate", "assa", "sin" }, class = "ROGUE" },
+    { spec = "Assassination", aliases = { "assassination", "mut", "mutilate", "assa" }, class = "ROGUE" },
     { spec = "Combat",        aliases = { "combat", "combat rogue" }, class = "ROGUE" },
 
     -- Shaman
@@ -82,7 +82,7 @@ local DEFAULT_SPEC_CANDIDATES = {
     -- Warrior
     { spec = "Arms",        aliases = { "arms", "arms war", "arms warrior" }, class = "WARRIOR" },
     { spec = "Fury",        aliases = { "fury", "fury war", "fury warrior" }, class = "WARRIOR" },
-    { spec = "Protection",  aliases = { "protection", "prot", "prot war", "prot warrior", "warr tank" }, class = "WARRIOR" },
+    { spec = "Protection",  aliases = { "tank", "protection", "prot", "prot war", "prot warrior", "warr tank" }, class = "WARRIOR" },
 }
 local CLASS_LABELS = {
     DEATHKNIGHT = "Death Knight",
@@ -152,11 +152,75 @@ end
 -- code that edits it re-sorts explicitly. Reads never sort, so matching every
 -- raid chat line stays a plain lookup.
 local candidatesSortedFor = nil
+
+-- One-time updates to a saved candidate list, so players who already have a
+-- list get alias changes made to the defaults without clicking Reset Defaults.
+-- Each step only touches the spec it names (matched by class + spec label);
+-- a spec the player deleted is not brought back, and their own aliases stay.
+-- Bump MS_CANDIDATES_VERSION and add a step when the defaults change again.
+local MS_CANDIDATES_VERSION = 2
+local MS_CANDIDATE_UPDATES = {
+    [2] = {
+        { class = "DEATHKNIGHT", spec = "Blood Tank",    add = { "bdk", "tank" } },
+        { class = "DEATHKNIGHT", spec = "Frost",         add = { "fdk" } },
+        { class = "DRUID",       spec = "Feral Tank",    add = { "tank" } },
+        { class = "PALADIN",     spec = "Arp Ret",       add = { "arp" } },
+        { class = "PALADIN",     spec = "Protection",    add = { "tank" } },
+        { class = "PALADIN",     spec = "Retribution",   add = { "retri" } },
+        { class = "PRIEST",      spec = "Discipline",    add = { "disco" } },
+        { class = "ROGUE",       spec = "Assassination", remove = { "sin" } },
+        { class = "WARRIOR",     spec = "Protection",    add = { "tank" } },
+    },
+}
+
+local function MSUpgradeCandidates(db)
+    local list = db.msSpecCandidates
+    local from = tonumber(db.msSpecCandidatesVersion) or 1
+    if from >= MS_CANDIDATES_VERSION then return end
+    for v = from + 1, MS_CANDIDATES_VERSION do
+        for _, step in ipairs(MS_CANDIDATE_UPDATES[v] or {}) do
+            for _, entry in ipairs(list) do
+                if type(entry) == "table"
+                    and tostring(entry.class or ""):upper() == step.class
+                    and RA.Trim(tostring(entry.spec or "")):lower() == step.spec:lower() then
+                    if type(entry.aliases) ~= "table" then entry.aliases = {} end
+                    local changed = {}
+                    for _, a in ipairs(step.remove or {}) do
+                        for i = #entry.aliases, 1, -1 do
+                            if entry.aliases[i] == a then
+                                table.remove(entry.aliases, i)
+                                changed[#changed + 1] = "-" .. a
+                            end
+                        end
+                    end
+                    for _, a in ipairs(step.add or {}) do
+                        local has = false
+                        for _, cur in ipairs(entry.aliases) do
+                            if cur == a then has = true break end
+                        end
+                        if not has then
+                            table.insert(entry.aliases, a)
+                            changed[#changed + 1] = "+" .. a
+                        end
+                    end
+                    if #changed > 0 and RA.Log then
+                        RA.Log("INFO", "MS spec list v%d: %s %s %s", v, step.class, step.spec, table.concat(changed, " "))
+                    end
+                end
+            end
+        end
+    end
+    db.msSpecCandidatesVersion = MS_CANDIDATES_VERSION
+end
+
 local function MSEnsureCandidates()
     local list
     if RaidAssignmentsDB then
         if type(RaidAssignmentsDB.msSpecCandidates) ~= "table" then
             RaidAssignmentsDB.msSpecCandidates = MSCloneCandidates(DEFAULT_SPEC_CANDIDATES)
+            RaidAssignmentsDB.msSpecCandidatesVersion = MS_CANDIDATES_VERSION
+        elseif (tonumber(RaidAssignmentsDB.msSpecCandidatesVersion) or 1) < MS_CANDIDATES_VERSION then
+            MSUpgradeCandidates(RaidAssignmentsDB)
         end
         list = RaidAssignmentsDB.msSpecCandidates
     else
@@ -199,6 +263,7 @@ function MS.ResetSpecCandidates()
     local fresh = MSCloneCandidates(DEFAULT_SPEC_CANDIDATES)
     if RaidAssignmentsDB then
         RaidAssignmentsDB.msSpecCandidates = fresh
+        RaidAssignmentsDB.msSpecCandidatesVersion = MS_CANDIDATES_VERSION
     else
         DEFAULT_SPEC_CANDIDATES = fresh
     end
@@ -2267,6 +2332,13 @@ end
 -- Once a second: release the remote-request lock when it expires, keep the
 -- finalize countdown on screen and announce the finalize moment.
 local lockFrame = CreateFrame("Frame")
+-- Paused during combat (no per-frame work at all); it catches up once combat
+-- ends. A countdown warning that falls inside a fight is skipped.
+lockFrame:RegisterEvent("PLAYER_REGEN_DISABLED")
+lockFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
+lockFrame:SetScript("OnEvent", function(self, event)
+    if event == "PLAYER_REGEN_DISABLED" then self:Hide() else self:Show() end
+end)
 local lockAccum, wasFinal = 0, nil
 local warned, warnedFor = {}, nil
 lockFrame:SetScript("OnUpdate", function(self, elapsed)
