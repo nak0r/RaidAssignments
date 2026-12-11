@@ -267,10 +267,64 @@ function PP.CountKeys(tbl)
     return n
 end
 
-local function BroadcastClassAssignment(paladinName, classIdx, blessingId)
-    if type(PallyPower) == "table" and type(PallyPower.SendMessage) == "function" then
-        pcall(PallyPower.SendMessage, PallyPower, string.format("ASSIGN %s %d %d", paladinName, classIdx, blessingId or 0))
+-- PallyPower messages are queued and sent a few at a time. PallyPower sends
+-- each message straight away, and a push used to send 11 per paladin at once;
+-- in a full raid the server dropped some, so paladins (and the raid leader's
+-- PallyPower, which takes each paladin's own SELF report as the truth) kept
+-- the old blessing.
+local PP_SEND_PER_TICK, PP_SEND_INTERVAL = 2, 0.1
+local ppQueue, ppQueueHead = {}, 1
+local ppSendFrame = CreateFrame("Frame")
+ppSendFrame:Hide()
+local ppSendTimer = 0
+ppSendFrame:SetScript("OnUpdate", function(self, elapsed)
+    ppSendTimer = ppSendTimer - elapsed
+    if ppSendTimer > 0 then return end
+    ppSendTimer = PP_SEND_INTERVAL
+    for _ = 1, PP_SEND_PER_TICK do
+        local msg = ppQueue[ppQueueHead]
+        if not msg then break end
+        ppQueue[ppQueueHead] = nil
+        ppQueueHead = ppQueueHead + 1
+        if type(PallyPower) == "table" and type(PallyPower.SendMessage) == "function" then
+            pcall(PallyPower.SendMessage, PallyPower, msg)
+        end
     end
+    if not ppQueue[ppQueueHead] then
+        ppQueue, ppQueueHead = {}, 1
+        self:Hide()
+    end
+end)
+
+local function QueuePPMessage(msg)
+    ppQueue[#ppQueue + 1] = msg
+    ppSendFrame:Show()
+end
+
+-- One MASSIGN sets every class slot of a paladin; an ASSIGN follows only for
+-- the classes that differ (e.g. Might is not given to priests, mages and
+-- warlocks). That is 1 to 4 messages per paladin instead of 11.
+local function BroadcastPaladinSlots(paladinName, pTable)
+    local base = (pTable and pTable[1]) or 0
+    if pTable then
+        -- Use the value most class slots share as the MASSIGN value.
+        local counts, best = {}, 0
+        for classIdx = 1, PP_MAX_CLASSES do
+            local v = pTable[classIdx] or 0
+            counts[v] = (counts[v] or 0) + 1
+            if counts[v] > best then best, base = counts[v], v end
+        end
+    end
+    local sent = 1
+    QueuePPMessage(string.format("MASSIGN %s %d", paladinName, base))
+    for classIdx = 1, PP_MAX_CLASSES do
+        local v = (pTable and pTable[classIdx]) or 0
+        if v ~= base then
+            QueuePPMessage(string.format("ASSIGN %s %d %d", paladinName, classIdx, v))
+            sent = sent + 1
+        end
+    end
+    return sent
 end
 
 -- Writes a paladin's blessing across PallyPower class slots [1..11]. Classes
@@ -297,17 +351,14 @@ local function WritePaladinSlots(paladinName, primaryBlessingId, broadcast)
             if bId and bId > 0 then
                 written = written + 1
             end
-            if broadcast then
-                BroadcastClassAssignment(paladinName, classIdx, bId)
-            end
-        end
-    elseif broadcast then
-        for classIdx = 1, PP_MAX_CLASSES do
-            BroadcastClassAssignment(paladinName, classIdx, 0)
         end
     end
 
-    return written
+    local messages = 0
+    if broadcast then
+        messages = BroadcastPaladinSlots(paladinName, pTable)
+    end
+    return written, messages
 end
 
 local function RefreshPallyPowerUI()
@@ -380,18 +431,20 @@ function PP.ApplyToPallyPower(silent)
 
     local assigned, raidPaladins, aurasByPaladin = PP.CollectPaladinBuffs()
     local paladinCount = PP.CountKeys(assigned)
-    local slotCount = 0
+    local slotCount, msgCount = 0, 0
 
     -- Clear slots for raid paladins with no active RaidAssignments buff
     for paladinName in pairs(raidPaladins) do
         if not assigned[paladinName] then
-            WritePaladinSlots(paladinName, nil, true)
+            local _, m = WritePaladinSlots(paladinName, nil, true)
+            msgCount = msgCount + m
         end
     end
 
     -- Apply active assignments
     for paladinName, blessingId in pairs(assigned) do
-        slotCount = slotCount + WritePaladinSlots(paladinName, blessingId, true)
+        local w, m = WritePaladinSlots(paladinName, blessingId, true)
+        slotCount, msgCount = slotCount + w, msgCount + m
     end
 
     -- Push Aura Mastery aura selection to the assigned character in PallyPower
@@ -402,15 +455,14 @@ function PP.ApplyToPallyPower(silent)
         local auraAssignments = PPTable(PallyPower_AuraAssignments)
         for paladinName, auraId in pairs(aurasByPaladin) do
             auraAssignments[paladinName] = auraId
-            if type(PallyPower) == "table" and type(PallyPower.SendMessage) == "function" then
-                pcall(PallyPower.SendMessage, PallyPower, string.format("AASSIGN %s %d", paladinName, auraId))
-            end
+            QueuePPMessage(string.format("AASSIGN %s %d", paladinName, auraId))
+            msgCount = msgCount + 1
         end
     end
 
     RefreshPallyPowerUI()
 
-    RA.Log("INFO", "PallyPower: synced %d paladin(s) (%d class slot(s))", paladinCount, slotCount)
+    RA.Log("INFO", "PallyPower: synced %d paladin(s) (%d class slot(s), %d message(s) queued)", paladinCount, slotCount, msgCount)
     if not silent then
         RA.Notice(string.format("PallyPower updated (%d paladin buff assignment(s) synced).", paladinCount))
     end

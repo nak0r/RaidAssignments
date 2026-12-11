@@ -391,7 +391,7 @@ local logFrame
 
 function UI.RefreshLogWindow()
     if not logFrame then return end
-    local lines = RaidAssignmentsDB.debugLog or {}
+    local lines = RA.GetDebugLog()   -- newest first
     local text = (#lines > 0) and table.concat(lines, "\n") or "(log is empty - turn Debug ON and use the addon)"
     logFrame.edit:SetText(text)
     logFrame.edit:SetHeight(math.max(250, (#lines + 1) * 14 + 20))
@@ -445,11 +445,11 @@ function UI.ShowLogWindow()
         local hint = logFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
         hint:SetPoint("LEFT", clearLog, "RIGHT", 12, 0)
         hint:SetText("Click in the text and press Ctrl+A / Ctrl+C to copy.")
-        -- Scroll to the newest line once the scroll range has updated.
+        -- The newest line is at the top: scroll back up after a refresh.
         logFrame:SetScript("OnUpdate", function(self)
             if self.pendingScroll then
                 self.pendingScroll = false
-                self.scroll:SetVerticalScroll(self.scroll:GetVerticalScrollRange())
+                self.scroll:SetVerticalScroll(0)
             end
         end)
         RA.logHook = function()

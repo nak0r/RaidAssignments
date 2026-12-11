@@ -2,7 +2,7 @@
 ## Title: RaidAssignments
 ## Notes: Standalone raid assignment manager for ICC (including Lich King) / Ruby Sanctum.
 ## Author: RaidAssignments
-## Version: 0.9.14
+## Version: 0.9.15
 ## OptionalDeps: PallyPower
 ## SavedVariables: RaidAssignmentsDB
 

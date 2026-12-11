@@ -2,6 +2,19 @@
 
 All notable changes to RaidAssignments (WotLK 3.3.5a).
 
+## v0.9.15
+### Fixed
+- **Syncs failing in a full raid:** a full sync sent a line for every assignment slot, including the empty ones (about 50 lines, most of them empty). In a busy raid some lines were lost on the way, and a sync with one missing line is thrown away, so read-only members often never got the leader's assignments. Empty slots are no longer sent (a typical sync is now under 10 lines; receivers already treat a missing slot as empty), and sync lines go out at about 20 a second instead of 40.
+- **Resync stopped for good:** after 3 unusable syncs from someone, the addon stopped asking them for a fresh one until the next successful sync or group change. It now asks again after 60 seconds.
+- **Warnings after leaving a group:** a sync that was only half received when you left the group no longer reports "never finished" (or asks for a resync) afterwards.
+- **PallyPower not updating on a second push:** each push sent 11 messages per paladin, all at once, and in a full raid some were lost, so a paladin could keep the old blessing (for example Might after the leader changed it to Kings). A push now sends one mass assignment per paladin plus only the class slots that differ (1 to 4 messages instead of 11), and they go out a few at a time. Aura assignments use the same queue.
+- **Read-only screens filling in late:** after a loading screen, read-only members now ask for the current assignments again, since syncs sent during the loading screen are lost. Most of the delay came from the failed syncs fixed above.
+
+### Changed
+- **Debug log:** newest entry first, in the log window and in the saved file (an existing log is flipped once). The same message repeated back to back is kept as one line with a count, e.g. `BuildRows tab=GEN ... (x4)`.
+- **Read-only info screen:** opens on **Your Assignments** (also in the leader's **Preview**).
+- **Thanks:** Gopher and Zan added to the quick thanks in the **Made for <SoulShatter>** tooltip.
+
 ## v0.9.14
 ### Fixed
 - **Heroic shown as Normal in ICC / RS:** Inside ICC and Ruby Sanctum the heroic toggle is a dynamic difficulty that the base instance difficulty does not include, so the title tag, its tooltip and the info screen's **Raid** line showed Normal while the minimap flag showed Heroic. The addon now reads the dynamic difficulty the same way the minimap flag does. Toggling the difficulty inside the instance also refreshes the info screen.
