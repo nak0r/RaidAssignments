@@ -160,20 +160,25 @@ See [CHANGELOG.md](CHANGELOG.md) for the version history.
 
 ## Screenshots
 
-![RaidAssignments screenshot 1](screenshots/ras1.png)
-
-![RaidAssignments screenshot 2](screenshots/ras2.png)
-
-![RaidAssignments screenshot 3](screenshots/ras3.png)
-
-![RaidAssignments screenshot 4](screenshots/ras4.png)
-
-![RaidAssignments screenshot 5](screenshots/ras5.png)
-
-![RaidAssignments screenshot 6](screenshots/ras6.png)
-
-![RaidAssignments screenshot 7](screenshots/ras7.png)
-
-![RaidAssignments screenshot 8](screenshots/ras8.png)
-
-![RaidAssignments screenshot 9](screenshots/ras9.png)
+<table>
+  <tr>
+    <td width="50%"><a href="screenshots/ras1.png"><img src="screenshots/ras1.png" alt="RaidAssignments screenshot 1" width="100%"></a></td>
+    <td width="50%"><a href="screenshots/ras2.png"><img src="screenshots/ras2.png" alt="RaidAssignments screenshot 2" width="100%"></a></td>
+  </tr>
+  <tr>
+    <td width="50%"><a href="screenshots/ras3.png"><img src="screenshots/ras3.png" alt="RaidAssignments screenshot 3" width="100%"></a></td>
+    <td width="50%"><a href="screenshots/ras4.png"><img src="screenshots/ras4.png" alt="RaidAssignments screenshot 4" width="100%"></a></td>
+  </tr>
+  <tr>
+    <td width="50%"><a href="screenshots/ras5.png"><img src="screenshots/ras5.png" alt="RaidAssignments screenshot 5" width="100%"></a></td>
+    <td width="50%"><a href="screenshots/ras6.png"><img src="screenshots/ras6.png" alt="RaidAssignments screenshot 6" width="100%"></a></td>
+  </tr>
+  <tr>
+    <td width="50%"><a href="screenshots/ras7.png"><img src="screenshots/ras7.png" alt="RaidAssignments screenshot 7" width="100%"></a></td>
+    <td width="50%"><a href="screenshots/ras8.png"><img src="screenshots/ras8.png" alt="RaidAssignments screenshot 8" width="100%"></a></td>
+  </tr>
+  <tr>
+    <td width="50%"><a href="screenshots/ras9.png"><img src="screenshots/ras9.png" alt="RaidAssignments screenshot 9" width="100%"></a></td>
+    <td width="50%"></td>
+  </tr>
+</table>
