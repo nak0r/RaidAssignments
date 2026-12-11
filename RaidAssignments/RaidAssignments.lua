@@ -3223,6 +3223,12 @@ OnEvent = function(self, event, arg1, arg2, arg3, arg4)
     elseif event == "CHAT_MSG_ADDON" then
         if arg1 ~= Sync.PREFIX then return end -- not ours: no work at all
         if RA.InCombat() then
+            -- MS list traffic is handled right away so MS changes show up
+            -- during a fight; everything else waits for combat to end.
+            if Sync.IsMSLine(arg2) then
+                Sync.HandleAddonMessage(arg1, arg2, arg3, arg4)
+                return
+            end
             if #heldInbound < MAX_HELD_INBOUND then
                 heldInbound[#heldInbound + 1] = { arg1, arg2, arg3, arg4 }
             else
