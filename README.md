@@ -133,3 +133,9 @@ See [CHANGELOG.md](CHANGELOG.md) for the version history.
 ![RaidAssignments screenshot 5](screenshots/ras5.png)
 
 ![RaidAssignments screenshot 6](screenshots/ras6.png)
+
+![RaidAssignments screenshot 7](screenshots/ras7.png)
+
+![RaidAssignments screenshot 8](screenshots/ras8.png)
+
+![RaidAssignments screenshot 9](screenshots/ras9.png)
