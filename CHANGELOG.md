@@ -2,13 +2,159 @@
 
 All notable changes to RaidAssignments (WotLK 3.3.5a).
 
+## v0.9.14
+### Fixed
+- **Heroic shown as Normal in ICC / RS:** Inside ICC and Ruby Sanctum the heroic toggle is a dynamic difficulty that the base instance difficulty does not include, so the title tag, its tooltip and the info screen's **Raid** line showed Normal while the minimap flag showed Heroic. The addon now reads the dynamic difficulty the same way the minimap flag does. Toggling the difficulty inside the instance also refreshes the info screen.
+
+### Changed
+- **Info screen - RS Mana Combos:** each combo is now `Inside Mana Combo:` followed by an indented `Hymn of Hope: Name` line and an indented `Mana Tide: Name` line (same for **Outside Mana Combo**; **Your Assignments** shows only your own line). Empty slots are hidden.
+- **Info screen - Detected instance note:** the `Detected (raid leader): ...` text next to the selector buttons uses the small font and the full width to the right edge. If it still wraps, the assignments below move down instead of touching it.
+- **Mana Combo announcements:** chat now says `Mana Tide` instead of `Mana Tide Totem`.
+- **RS Dispellers:** renamed to `1st Dispel / Hand of Freedom` and `2nd Dispel / Hand of Freedom` (RS tab, info screen and announcements).
+
+### New
+- **PallyPower push cooldown (10 seconds):** after a push, **Sync to PallyPower** is disabled for 10 seconds and its tooltip shows the remaining cooldown. Pushes from **PP Auto-Sync** during the cooldown are not dropped: one push with the latest assignments runs when the cooldown ends.
+
+## v0.9.13-mstester
+- **New: Spec Match Tester** (**Spec Tester** button in Options; everyone, in or out of a raid). Pick a sender class (defaults to yours), type a chat message, and it shows `Matched: <spec>` or `Not matched` (with what an `ms <text>` message would be kept as). It only checks its own input box, never chat, and records, posts and syncs nothing. A **Spec List** button opens the spec candidate list; edits there update the result right away.
+- The TOC version is now `0.9.13-mstester` (built on `0.9.13`).
+
+## v0.9.13
+Combines the `0.9.12-addpugtools` and `0.9.12-addpp` test builds.
+
+### New
+- **Loot Changer** (Pug Tools, raid leader, local settings):
+  - Swaps to Master Looter after boss pull and back to Group Loot after the fight, each with a delay and an optional loot threshold.
+  - Auto loots boss items for the master looter, with a quality filter, an item blacklist and Shift to skip.
+  - Optional raid filter: ICC, RS, Ulduar, Naxxramas.
+- **PallyPower integration:** **Sync to PallyPower**, **Refresh** and the **PP Auto-Sync** option push Paladin Buffs and Aura Mastery auras.
+- **`[LEADER]` / `[ASSIST]` modes:** only the leader changes the loot method or edits a finalized MS list.
+- **Read-only info screen:** shows raid info, loot rules, the MS list, and assignments by tab or **Your Assignments**. Leaders and assistants see it via **Preview**.
+- **Finalize (sec)** setting for the MS list countdown (30 - 600, default 180).
+- **Instance tags:** the title tag shows the instance (`[ICC25H]`), and its tooltip shows the raid, loot setup and auto loot states.
+
+### Changed
+- **MS list finalize countdown:** starts on **Accept Changes**, stops when the list is edited, and is synced to peers.
+- **Edits to a finalized MS list:** go to local chat as `Finalized MS List edited by Name: <changes>`.
+- **Read-only notices:** read-only members get only the finalized and edit notices.
+- **Locked ICC / RS tabs:** follow the raid leader's instance for everyone.
+- **Incomplete assignments:** assignments missing a target or aura type are not shown or posted.
+- **Layout:**
+  - Section buttons sit on their own line under each heading.
+  - Innervate targets only mana users.
+  - Send cooldown is 1 second and the burst limit is gone.
+- **Documented:** spec matching against the editable spec candidate list (**Spec List**).
+
+### Fixed
+- An unaccepted MS list was finalized and locked assistants out.
+- Dropdowns closed on their own while the MS window refreshed.
+- Post buttons showed over the info screen.
+- Several labels overlapped their controls.
+- The blacklist fallback icon was broken.
+
+### Sync
+- `MS_BEGIN` / `ML_BEGIN` carry three extra fields: finalized, countdown length and edited by. New `INST` / `INST_REQ` messages carry the leader's instance. Update everyone together.
+
+## v0.9.11
+- **Peers count:** The header `Peers: N` now counts only other players running the addon, so it shows `Peers: 0` when nobody else is detected (it used to count you). The tooltip still lists you as `(you)`.
+- **Raid size and difficulty in the title bar:** The title now shows `[10N]`, `[25N]`, `[10H]` or `[25H]` between the version and the mode tag. It uses the raid instance's setting while you are inside one, otherwise the group's raid difficulty setting, and updates when either changes. Hidden outside a raid.
+- **Clear all tabs moved:** The button is back on the main window, in the header to the left of **Refresh** (it moved to Options in v0.9.10). It still asks for confirmation and is disabled in read-only mode. The Options window no longer has it.
+
+## v0.9.10
+Slimmer layout for low screen resolutions; no feature changes.
+- **Window:** 660 x 450 (was 690 x 520) and wide enough for every Target / Aura dropdown. Rows are 23 px apart.
+- **Header:** one line with title, mode, `Roster: N` and `Peers: N`, plus a small **Refresh** button. **Select all** moved to the tab row and is back on ICC.
+- **Bottom bar:** one row of shorter buttons. **Clear all tabs** moved to **Options**.
+- **Section headings:** flush left with **Select All** (renamed from Select encounter / section / tanks) and the **Post** button.
+- **Not in a raid:** only the "Join a raid" banner and **Options** are shown.
+
+## v0.9.9
+- **ICC: Select checkbox moved:** The **Select encounter** (and **Select tanks**) checkbox now sits on the left, directly under that section's **Post** button, instead of at the right end of the heading.
+- **General: Post buttons moved left:** The per-spell **Post** buttons (**Innervate**, **Focus Magic**, **Aura Mastery**, **Divine Sacrifice**) are no longer on the first row, where the dropdowns covered them. Each now has its own line at the left, above the spell's first row.
+- **RS: per-section reports:** Like the ICC tab, every RS section has its own **Post** button (left of its heading) with a **Select section** checkbox under it: **Tanks** (**Post Tanks** / **Select tanks**), **Dispellers**, **Paladin Buffs** and **Mana Combos**. Posts check only the ticked options and start with a `[RaidAssignments] RS: <section>` line (`RS Tanks` for the tanks). The master **Select all** and the bottom **Announce assignments** button still work on RS.
+- **Shorter send cooldown:** The cooldown shared by all send/post buttons is now 3 seconds (was 5). The 4-sends-per-30-seconds limit is unchanged. The **Ping Peers** cooldown stays at 5 seconds.
+
+## v0.9.8
+- **ICC: per-encounter reports:** The ICC tab no longer has one combined report. **Lady Deathwhisper**, **Valithria Dreamwalker** and **Lich King** each have a heading with their own **Post** button (left) and a **Select encounter** checkbox (right) that checks or clears every option of that encounter. The tank lines have their own **Post Tanks** button and **Select tanks** checkbox. The master **Select all** is gone from the ICC tab and the bottom **Announce assignments** button is disabled there (its tooltip says why). Each post starts with a `[RaidAssignments] <encounter>` line.
+- **ICC: Tricks of the Trade:** Renamed to **Tricks of the Trade at Start** (announced as `Tricks of the Trade at Start: Name -> Target`). Its **Target** dropdown now lists the full raid roster. Saved picks are kept.
+- **General: Post buttons:** **Post General Assignments** (left of the **General raid assignments** heading) posts every spell below it. Each spell (**Innervate**, **Focus Magic**, **Aura Mastery**, **Divine Sacrifice**) also has its own **Post** button on its first row, posting all slots of that spell in one go. Only checked options are included and the button tooltips preview the lines. These posts share the 5-second cooldown and the 4-sends-per-30-seconds limit.
+- **General: Paladin Buffs first:** The **Paladin Buffs** section now sits above the general assignments, with **Post Buff Assignments** to the left of its heading.
+
+## v0.9.7
+- **Loot rules and timer no longer lost:** Rebuilding the window (switching tabs, an incoming sync, another addon loading) no longer overwrites text you are typing. Leaving the **Edit Loot Rules** box (clicking elsewhere, switching tabs, closing the window) now accepts it like Enter; Escape cancels the draft. The **Timer (sec)** box is protected the same way.
+- **Saved picks are kept:** The stale-name removal from v0.9.5 is gone. Logging in, reloading, zoning, and joining or leaving a group no longer delete saved picks (leaving a group used to wipe everything). Names of players who are not in the group are hidden everywhere (dropdowns show unassigned, tank lines are blank and not announced) and come back if the player is in the group again. Outside a raid nothing shows as assigned (use Test mode to preview).
+- **Raid groups only:** The addon now works only in raids (or test mode). Outside a raid, solo or in a party, the title shows `[NO RAID]`, a **Join a raid to use RaidAssignments** banner appears, and all options are disabled except Test mode, Debug logging, Log and Peers. `/ras channel`, `ms`, `sync` and `restore` only print a notice. Party handling is removed from sync, rosters and announcements.
+- **New raid starts fresh:** Joining a raid (including converting a party to a raid) clears assignments, tanks and loot rules on every client, like **Clear all tabs**; settings are kept. A joining client then asks the raid for its current settings, and leaders/assistants who have them answer. Logging back into the same raid, or a brief re-detection, keeps everything. `/ras restore` (leader/assistant, inside a raid) undoes the last clear.
+- **Other addons ignored:** Other addons loading no longer trigger a group refresh or window rebuild.
+- **Window positions saved:** All windows remember where you dragged them. `/ras resetpos` clears the saved positions.
+- **Safer sync:** Syncs now carry a revision and a line count. A sync is applied only if it is complete and newer; incomplete or never-finished syncs are discarded and re-requested. It is also ignored while you have an unsent local edit, and an empty sync cannot replace existing data unless it is a deliberate Clear. Only peers with newer data answer a joining or reloading user (the leader first), which ends the push storms and two-way overwrites. Older versions still work but do not get these protections, so update together.
+- **Refresh roster / `/ras sync`:** **Refresh roster** now asks peers with newer data to send it (and sends yours if it is newer). `/ras sync` as leader/assistant still force-pushes your data.
+- **Log:** Rejected and applied syncs are always recorded in the log, even with debug logging off.
+
+## v0.9.6
+- **ICC: Lady Deathwhisper:** New section on the ICC tab with **Divine Intervention** (Paladins, up to 4 slots) and **Tricks of the Trade** (Rogues, uncapped). Divine Intervention targets are limited to Rogues and Druids (the roster has no spec information, so feral cats cannot be told apart from other Druids). Tricks of the Trade targets are limited to Mages. Both are saved, synced, filled in test mode and announced as `Divine Intervention 1: Name -> Target`.
+- **ICC: Valithria Dreamwalker:** New section on the ICC tab with **Focus Magic** (Mages, uncapped) whose target list only shows healer classes (Priest, Paladin, Druid, Shaman). It is separate from the Focus Magic rows on General.
+- **Target class filters:** Assignments can now limit their **Target** dropdown to certain classes. Test mode picks targets from the allowed classes only.
+- **Preview colors:** The "Preview:" lines in the **Announce assignments** and **Post MS Changes** tooltips use the color of the chat they will be sent to (raid chat orange; raid warning and party use their own chat colors).
+- **Loot rules need Accept:** The text in **Edit Loot Rules** is a draft while you type; nothing is synced per keystroke anymore. As soon as the box differs from the accepted text, an **Accept** button appears below it (Enter does the same). Clicking it confirms the text and syncs it to the group. **Post Loot Rules** and **Announce assignments** (Pug Tools) accept a pending draft first, since they report the text in the box.
+- **Loot rules sync:** The **Edit Loot Rules** text is now part of the normal assignment sync. When a leader/assistant edits it, posts it or clears it (Clear this tab / Clear all tabs), every addon user in the group gets the same text (read-only users see it in the box).
+- **Finalize List message:** Using the **Finalize List** button now tells every addon user in the group who did it (`<Name> finalized the MS change list.`); the person who clicked sees `You finalized the MS change list.` The "will be finalized in N seconds" notice is not shown for this path.
+- **Leader edits after finalization:** If the raid leader edits the list after it was finalized and clicks **Accept Changes**, all addon users get `<Name> (Raid Leader) edited the finalized MS change list:` followed by the changes (`Added: Name - Spec`, `Changed: Name - Old -> New`, `Removed: Name (was Spec)`; at most 10 lines, then a count of the rest). The leader sees the same lines locally. Nothing is sent when the accepted list ends up unchanged.
+- **Accept Changes during the timer:** While the MS countdown is still running, **Accept Changes** is available once something has been recorded. Clicking it asks whether to cancel the timer early; **Yes** cancels the timer (as **Cancel Timer** does, keeping the recorded entries) and accepts the list, **No** leaves everything as it was.
+- **Request MS Changes tooltip:** Removed the line about anyone typing "MS" being recorded live. Added a line explaining that the list is finalized 180 seconds after the timer ends and that only the Raid Leader can change it afterwards.
+- **Finalize notice after accepting:** The `The MS change list will be finalized in N seconds...` chat notice is no longer shown when the timer ends or is cancelled. It now appears when the list is accepted (N is the time left in the 180-second window). The 120 and 60 second warnings are also only shown once the list has been accepted. The notice other users got when someone else's request ended no longer mentions finalizing.
+- **ICC Lich King report:** The transition lines are now announced as `Hymn of Hope Phase 1: Name` and `Hymn of Hope Phase 2: Name`.
+- **Debug logging on by default:** New installs start with debug logging on (existing saved settings are kept; use **Options** or `/ras debug on`).
+
+## v0.9.5
+- **General tab:** The **Target** / **Aura** label is wide enough now (it was cut off as "Tar...").
+- **Stale names removed:** Saved picks (assignments, targets, manual tanks/healers) that name players who are not in your current group are now removed when you join or leave a group and after logging in, once the roster has settled. Names from previous groups no longer show up. Picks naming players who are still in the group are kept. Test mode data is not touched.
+- **Test mode is solo-only:** Test mode can only be turned on or off while you are not in a raid (button, `/ras test`). The Options button is disabled with an explanation in a raid, and joining a raid with test mode on switches it off with a notice.
+- **Peers tooltip shows modes:** The header peers tooltip now lists each member's mode next to their addon version: `[LEADER/ASSIST]`, `[READ-ONLY]` or `[SOLO]` (party), including your own.
+- **Finalize List button:** The **Main Spec Changes** window has a **Finalize List** button. It finalizes the list immediately (instead of waiting for the 180 seconds), accepting pending changes first, and every peer then shows `MS List Finalized.`. Only the raid leader and assistants can use it, only in a raid, and only once the timer has ended or was cancelled. After it, only the raid leader can edit. The window is slightly taller to fit it.
+- **Clear buttons after finalizing:** Once the MS list is finalized, **Clear this tab** (Pug Tools) and **Clear all tabs** no longer wipe the MS changes (a local notice says so; loot rules and everything else are still cleared). The per-row **X** (raid leader) still works, and leaving/joining a group still resets the list.
+
+## v0.9.4
+- **Finalize warnings:** While the 180-second finalize timer runs down, everyone in the raid gets a local chat notice at 120 and at 60 seconds left (`MS change list will be finalized in 120 seconds. After that only the Raid Leader can edit the list.`).
+- **Finalized message for everyone:** Once the 180 seconds are over, the **Main Spec Changes** window shows **MS List Finalized.** / **Only the Raid Leader can edit the list.** to the raid leader, assistants and read-only peers alike, and the same line is printed once to local chat. Editing is unchanged: only the raid leader can still edit, add, clear, accept or start a new request.
+- **Live list for all peers:** Whoever is editing the list (the leader/assistant who started the request, or any leader/assistant editing afterwards) now broadcasts it, so every addon user sees the same rows as they are detected, added, edited or cleared, plus whether the list is listening, closed or accepted. Open it with **Open MS Window** or `/ras ms`. Updates are debounced (about 0.6 s) and packed several entries per message to keep addon traffic low. Peers who join or reload get the current list when they announce themselves. The saved accepted list is not touched by live updates; only **Accept Changes** changes it.
+- **General tab alignment:** The **Target** and **Aura** labels now share a fixed width, so the target dropdowns (Innervate, Focus Magic) and the Aura Mastery type dropdown line up in one column.
+
+## v0.9.3
+- **Pug Tools labels:** The **Loot** section heading is now **Loot Rules** and **Other tools** is now **Main Spec Changes**.
+- **Aura Mastery type:** Every **Aura Mastery** row on General now has an **Aura** dropdown (**Shadow**, **Fire**, **Frost**) next to the Paladin. It is saved, synced to raiders, filled in test mode and announced as `Aura Mastery 1: Name (Shadow)`. The type is only announced together with a Paladin that is still in the raid. Older saved assignments keep working (no type set).
+- **Cancel Timer keeps recorded changes:** If anything was detected, added, edited or cleared while the timer ran, cancelling now closes the list like a finished timer (no closing announcement is sent): the entries stay editable and **Accept Changes** becomes available, and the 180-second edit window starts. Cancelling with nothing recorded goes back to how things were before the request. Peers are told which of the two happened.
+- **Add Raider during the timer:** The **Add Raider** dropdown (and the spec boxes and **X** buttons) are now usable by the raid leader/assistants while the timer is still running, so you can add people manually while watching chat. **Accept Changes** stays disabled until the timer has ended (or was cancelled with recorded changes).
+- **Synchronized timer:** When a leader/assistant starts a request, every addon user in the group now gets the same countdown. It shows in the **Main Spec Changes** window ("Time left", with who is collecting) and in the status line on Pug Tools. Anyone who joins or reloads mid-timer is caught up when they announce themselves. Other users cannot edit the list while the timer runs. When it ends they get a local notice about the 180-second finalization.
+- **Finalized after 180 seconds on every peer:** Previously a received accepted list counted as finalized the moment it arrived. Now the sender includes how long ago its timer ended, and each peer finalizes 180 seconds after that point (the synced timer end, or the cancel moment). Until then assistants can still edit and read-only users see "List is finalized in m:ss". Only the raid leader can edit afterwards, as before.
+
+## v0.9.2
+- **Leader-only after 180 seconds:** 180 seconds after the MS timer ends, only the raid leader can edit, add, clear or accept the MS list (unchanged from 0.9.1) and now also only the raid leader can start a new **Request MS Changes**. For assistants the button is disabled (tooltip explains why) and the command prints a notice. A new request by the leader opens a fresh 180-second window for everyone.
+- **Promotion hand-over:** When you are promoted to raid leader, your addon asks the group for the current accepted MS list. The previous leader (for up to 10 minutes after losing leadership, even if they are no longer an assistant) and any assistants whisper it to you, and you get a chat notice when it arrives. Only the finalized (accepted) list is handed over, not unaccepted work in progress. Test mode and non-raid groups are not affected.
+
+- **Request announcement:** Now reads `Post MS Changes in raid chat now! Use format: ms <spec>` (the addon still ignores its own announcement when detecting specs).
+- **MS window after finalization:** Once the 180-second window is over, everyone except the raid leader sees "MS list finalized" with "The MS change list has been finalized. Only the Raid Leader can make changes to it." in the window (this also replaces the read-only text for synced raiders). The matching local chat notice uses the same wording.
+- **Local notice:** When the MS timer ends, a local chat message says the list will be finalized after the edit window (180 seconds) and that only the raid leader can change it afterwards.
+
+## v0.9.1
+- **Paladin Buffs moved to General:** The four blessing dropdowns and **Post Buff Assignments** now live under a **Paladin Buffs** section on the **General** tab (saved picks are kept). **Announce assignments** on General reports them, **Clear this tab** on General clears them, and Pug Tools no longer has the section.
+- **Roster - tanks:** A player assigned to one of **Main Tank**, **Main Assist** or **Third Tank** is removed from the other two tank dropdowns (this includes tanks picked up from `/mt` and `/ma`).
+- **Section labels centered:** Section headings on every tab (and on the Pug Tools panel) are now centered.
+- **Pug Tools - Loot:** The include-in-report checkbox now sits to the left of the **Edit Loot Rules** text box.
+- **Request MS Changes:** No longer starts a countdown (or announces anything) when you are not in a group; it prints `You must be in a group to request MS changes.` instead. Test mode still works solo.
+- **Post MS Changes:** The tooltip now previews the exact lines that will be sent (or says there is nothing accepted to post).
+- **MS sync:** Clicking **Accept Changes** (and clearing MS changes) now pushes the accepted list to the group right away in its own small message block, flagged so receivers always apply it even if their local change counter is ahead. Outgoing sync lines are also paced a few per tick so a large full sync can no longer overrun the server's addon-message throttle and drop the last lines.
+- **MS window:** The **Add Raider** dropdown only lists raiders who are not already in the Main Spec Changes list.
+- **One request at a time:** When a raid leader/assistant starts a request, other addon users in the group are told and their **Request MS Changes** button is disabled (tooltip shows the time left) until that timer would end. Cancelling the timer releases them immediately.
+- **Leader-only editing after 180 seconds:** For 180 seconds after the MS timer ends, the leader and assistants can edit, add, clear and accept entries. After that only the raid leader can; assistants see "Edit window ended: only the raid leader can edit now." (Clear this tab / Clear all tabs also leave the MS list alone for them.) An assistant who is promoted to raid leader can edit again. Starting a new request opens a fresh 180-second window. Users who only received a synced list are treated as past the window. Solo/party and test mode are not restricted.
+
 ## v0.9.0
 - **Tooltip background texture fixed**
 - **Pug Tools - MS change recorder:** The mock **Main Spec Changes** button is replaced by **Request MS Changes** with an adjustable **Timer (sec)** box (10-600, default 60, saved). Pressing it announces `Post MS Changes in raid chat now!`, opens the **Main Spec Changes** window and listens to `/raid` for the timer duration.
   - **Detection:** A raid message containing `MS` (any case) is recorded as that player's main spec change; the text after it is the spec (`MS Frost`, `ms: Holy`, `my ms is now Resto`). A player's latest message wins. Item links are stripped and specs are capped at 40 characters.
   - **MS window:** Shows the live countdown and the currently detected main spec changes.
   - **After the countdown:** `MS changes are closed.` is announced and the spec boxes become editable for the raid leader/assistant.
-   - **Accept Changes** finalizes the list; editing any entry requires clicking it again.
+  - **Accept Changes** finalizes the list; editing any entry requires clicking it again.
   - **Reporting:** Accepted changes are included in **Announce assignments** on Pug Tools (new **Main Spec Changes** checkbox), as `Main Spec Changes: Name: Spec / Name: Spec` split across lines at about 240 characters. **Clear this tab** (Pug Tools) and **Clear all tabs** reset them.
   - **Repeat requests:** Starting another request keeps the existing entries; new messages only add to or edit them. Any added, changed, edited or cleared entry requires **Accept Changes** again (unchanged entries keep the list accepted).
   - **When MS changes are cleared:** Only when you join or leave a group, or with **Clear this tab** (Pug Tools), **Clear all tabs** or the per-row **X** button. Starting another request, closing the window or relogging never clears them. (Joining/leaving also cancels a running countdown; toggling test mode drops the mock session data without touching your saved accepted list.)
