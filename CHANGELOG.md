@@ -2,6 +2,14 @@
 
 All notable changes to RaidAssignments (WotLK 3.3.5a).
 
+## v0.9.16
+### Changed
+- **MS spec detection:** new default aliases: `bdk` (Blood Tank), `fdk` (Frost DK), `arp` (Arp Ret), `retri` (Retribution), `disco` (Discipline), and `tank` for Blood Tank, Feral Tank, Protection Paladin and Protection Warrior (each class gets its own tank spec). `sin` no longer matches Assassination. Existing spec lists get these changes once, automatically; your own aliases are kept and specs you deleted are not brought back. No need to click **Reset Defaults**.
+- **Loot Changer - swap to Group Loot:** the default delay is now 25 seconds (was 10). A saved delay of 10 is raised to 25 once; any other value you set is kept.
+
+### New
+- **Loot Changer - wait for a dead master looter:** if the master looter is dead when the swap to Group Loot is due (for example a wipe right after a kill), the swap waits until they are alive again, then waits the full delay so they can run back and loot the boss. A dead raid leader only holds the swap if they are the master looter. The swap stops waiting after 3 minutes, and a new boss pull still cancels it.
+
 ## v0.9.15
 ### Fixed
 - **Syncs failing in a full raid:** a full sync sent a line for every assignment slot, including the empty ones (about 50 lines, most of them empty). In a busy raid some lines were lost on the way, and a sync with one missing line is thrown away, so read-only members often never got the leader's assignments. Empty slots are no longer sent (a typical sync is now under 10 lines; receivers already treat a missing slot as empty), and sync lines go out at about 20 a second instead of 40.

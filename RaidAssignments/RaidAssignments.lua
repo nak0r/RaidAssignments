@@ -1326,8 +1326,8 @@ do
     local endLabel = pugPanel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     endLabel:SetPoint("TOPLEFT", 340, lcY - 84)
     endLabel:SetText("Swap after")
-    local endEdit = MakeLCNumber("RaidAssignmentsLootEndEdit", 408, lcY - 80, "groupDelay", 0, 300, 10,
-        "Seconds after boss combat ends", "0 - 300 seconds. Leave enough time to loot the boss as Master Looter.")
+    local endEdit = MakeLCNumber("RaidAssignmentsLootEndEdit", 408, lcY - 80, "groupDelay", 0, 300, 25,
+        "Seconds after boss combat ends", "0 - 300 seconds (default 25). Leave enough time to loot the boss as Master Looter. While the master looter is dead the swap waits, and the full delay starts again once they are alive (for a wipe right after a kill). It stops waiting after 3 minutes.")
     local endLabel2 = pugPanel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     endLabel2:SetPoint("LEFT", endEdit, "RIGHT", 8, 0)
     endLabel2:SetText("sec. after combat ends")

@@ -19,6 +19,8 @@ Loot.INSTANCES = {
     icc = "Icecrown Citadel", rs = "The Ruby Sanctum", uld = "Ulduar", naxx = "Naxxramas",
 }
 local RECENT_BOSS_SECONDS = 1200 -- auto loot stays armed this long after a boss fight
+local GROUP_HOLD_MAX_SECONDS = 180 -- stop waiting for a dead master looter after this long
+local OLD_GROUP_DELAY, NEW_GROUP_DELAY = 10, 25
 
 local timers = {}          -- [tag] = { at = GetTime() + delay, fn = function }
 local state = {
@@ -51,6 +53,16 @@ local function Cfg()
             end
         end
         c.blacklistSeeded = true
+    end
+    if c and not c.groupDelayUpdated then
+        -- Once only: a saved delay still at the old default (10) moves to the new
+        -- default, so the raid leader has time to run back and loot after a wipe
+        -- on a kill. A delay the user picked themselves is kept.
+        if tonumber(c.groupDelay) == OLD_GROUP_DELAY then
+            c.groupDelay = NEW_GROUP_DELAY
+            RA.Log("INFO", "loot changer: swap-to-group delay raised from %d to %d sec. (new default)", OLD_GROUP_DELAY, NEW_GROUP_DELAY)
+        end
+        c.groupDelayUpdated = true
     end
     return c
 end
@@ -275,6 +287,53 @@ local function OnBossEngaged()
     end
 end
 
+-- Name of the current master looter if they are dead (or a ghost), else nil.
+-- Only the master looter matters: they loot the boss and hand out the items,
+-- so a dead raid leader who isn't the master looter doesn't hold the swap (a
+-- raid leader who is the master looter is covered here). Not on Master Loot,
+-- or the master looter offline / not in the raid: nothing to wait for.
+local function DeadLooter()
+    local _, ml = Loot.GetMethod()
+    if not ml then return nil end
+    for i = 1, (GetNumRaidMembers() or 0) do
+        local n, _, _, _, _, _, _, online = GetRaidRosterInfo(i)
+        if n and RA.StripRealm(n) == ml then
+            if online and UnitIsDeadOrGhost("raid" .. i) then return ml end
+            return nil
+        end
+    end
+    return nil
+end
+
+-- Runs when the swap-to-group delay is up. While the master looter is dead it
+-- checks again every second; once they are alive again the full
+-- delay starts over, so there is time to loot the corpse after running back.
+-- Gives up waiting after GROUP_HOLD_MAX_SECONDS. A new pull cancels it ("group").
+local function GroupSwapStep(heldSince)
+    local c = Cfg()
+    if not c then return end
+    local delay = c.groupDelay or 0
+    local who = DeadLooter()
+    if who then
+        if not heldSince then
+            heldSince = GetTime()
+            RA.Log("INFO", "loot changer: group loot swap waiting, master looter %s is dead", who)
+            RA.Notice("Group Loot swap is waiting: master looter " .. who .. " is dead. Swapping " .. delay .. " sec. after they are alive again.")
+        end
+        if GetTime() - heldSince >= GROUP_HOLD_MAX_SECONDS then
+            RA.Log("INFO", "loot changer: stopped waiting for master looter %s after %d sec.", who, GROUP_HOLD_MAX_SECONDS)
+            Loot.SwapToGroup("boss combat ended, stopped waiting after " .. math.floor(GROUP_HOLD_MAX_SECONDS / 60) .. " min.")
+            return
+        end
+        Schedule("group", 1, function() GroupSwapStep(heldSince) end)
+    elseif heldSince then
+        RA.Log("INFO", "loot changer: master looter alive again, group loot in %d sec.", delay)
+        Schedule("group", delay, function() GroupSwapStep(nil) end)
+    else
+        Loot.SwapToGroup("boss combat ended")
+    end
+end
+
 local function OnBossEnded(killed)
     state.boss = false
     state.waitEnd = false
@@ -291,7 +350,7 @@ local function OnBossEnded(killed)
     end
     local c = Cfg()
     if c and c.groupEnabled and CanChangeMethod() then
-        Schedule("group", c.groupDelay or 0, function() Loot.SwapToGroup("boss combat ended") end)
+        Schedule("group", c.groupDelay or 0, function() GroupSwapStep(nil) end)
     end
 end
 

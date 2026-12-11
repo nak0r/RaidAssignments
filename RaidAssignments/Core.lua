@@ -28,7 +28,8 @@ RA.defaults = {
         masterLooter = "",     -- preconfigured master looter (character name)
         masterDelay = 3,       -- seconds after boss combat starts
         groupEnabled = false,  -- swap back to Group Loot after boss combat ends
-        groupDelay = 10,       -- seconds after boss combat ends
+        groupDelay = 25,       -- seconds after boss combat ends (waits while the master looter is dead)
+        groupDelayUpdated = false, -- one-time update: a saved groupDelay of 10 (the old default) was raised to 25
         masterThreshold = 0,   -- loot threshold after swapping to master (0 = don't change, 2 Uncommon, 3 Rare, 4 Epic)
         groupThreshold = 0,    -- loot threshold after swapping to group (0 = don't change)
         autoLoot = false,      -- master looter auto loots boss loot
