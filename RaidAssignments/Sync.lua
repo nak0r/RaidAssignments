@@ -197,6 +197,18 @@ sendFrame:Hide()
 local sendTimer = 0
 local heldLines = {} -- lines queued during combat (no duplicates while held)
 
+-- A whisper can sit in the queue (e.g. through a fight); by the time it goes out
+-- the target may have logged off or left. Whispering them then prints "No player
+-- named ... is currently playing", so such lines are dropped.
+local function WhisperTargetOnline(target)
+    local clean = RA.StripRealm(target)
+    for i = 1, (GetNumRaidMembers() or 0) do
+        local name, _, _, _, _, _, _, online = GetRaidRosterInfo(i)
+        if name and RA.StripRealm(name) == clean then return online and true or false end
+    end
+    return false
+end
+
 -- During combat the queue is held and sent after combat (see RA.RunAfterCombat).
 local function StartSending()
     if RA.InCombat() then
@@ -220,7 +232,9 @@ sendFrame:SetScript("OnUpdate", function(self, elapsed)
         if not item then break end
         sendQueue[sendQueueHead] = nil
         sendQueueHead = sendQueueHead + 1
-        pcall(SendAddonMessage, Sync.PREFIX, item.line, item.ch, item.target)
+        if item.ch ~= "WHISPER" or WhisperTargetOnline(item.target) then
+            pcall(SendAddonMessage, Sync.PREFIX, item.line, item.ch, item.target)
+        end
     end
     if not sendQueue[sendQueueHead] then
         sendQueue, sendQueueHead, sendQueueTail = {}, 1, 0
@@ -655,6 +669,7 @@ end
 -- isEdit = true: a local change (or an explicit /ras sync): gets a new, higher
 -- revision so it wins. false: answering a request: sends the current revision.
 local heldEdit = false -- a local edit is waiting for combat to end
+local heldAnswerCovered = false -- since an answer was held, someone else's sync already reached the raid
 
 function Sync.PushFull(isEdit)
     if not RaidAssignmentsDB or RaidAssignmentsDB.testMode or RA.IsReadOnlyMode() then return end
@@ -665,12 +680,17 @@ function Sync.PushFull(isEdit)
         -- (however many changes were made); an answer to a request goes back
         -- through ScheduleResponse so peers still stagger and stand down.
         heldEdit = heldEdit or (isEdit and true or false)
+        if not isEdit then heldAnswerCovered = false end
         RA.RunAfterCombat("pushfull", function()
-            local edit = heldEdit
-            heldEdit = false
+            local edit, covered = heldEdit, heldAnswerCovered
+            heldEdit, heldAnswerCovered = false, false
             if edit then
                 respTimer = nil -- the edit push also answers any pending request
                 Sync.PushFull(true)
+            elseif covered then
+                -- e.g. a peer on an older build answered during the fight: the
+                -- asker already has this revision (or a newer one), so stand down.
+                RA.Log("DEBUG", "held sync answer dropped: someone else already answered")
             else
                 Sync.ScheduleResponse()
             end
@@ -1029,6 +1049,7 @@ function Sync.HandleAddonMessage(prefix, message, channel, sender)
                     Sync.ScheduleResponse()   -- the sender is behind: send our newer state
                 elseif action == "settled" then
                     respTimer = nil           -- someone already sent this revision
+                    heldAnswerCovered = true
                 end
             else
                 RaidAssignmentsDB.assignments = st.assignments
@@ -1039,6 +1060,7 @@ function Sync.HandleAddonMessage(prefix, message, channel, sender)
                     Sync.revAuthor = st.author or cleanSender
                 end
                 respTimer = nil               -- we are up to date; no need to answer anyone
+                heldAnswerCovered = true
                 resyncFails[cleanSender] = nil
                 resyncGaveUpAt[cleanSender] = nil
                 RA.Log("NOTE", "applied synced assignments from %s (seq=%s rev=%s lines=%d)",
