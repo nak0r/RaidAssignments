@@ -112,6 +112,19 @@ end
 RA.MAX_LOG_LINES = 300
 RA.logHook = nil -- set by the log window so it can refresh live
 
+-- The debug log, newest line first. Logs saved by v0.9.14 and earlier were
+-- oldest first; they are flipped once.
+function RA.GetDebugLog()
+    local db = RaidAssignmentsDB
+    db.debugLog = db.debugLog or {}
+    if not db.debugLogNewestFirst then
+        local log, n = db.debugLog, #db.debugLog
+        for i = 1, math.floor(n / 2) do log[i], log[n + 1 - i] = log[n + 1 - i], log[i] end
+        db.debugLogNewestFirst = true
+    end
+    return db.debugLog
+end
+
 function RA.Log(level, fmt, ...)
     local db = RaidAssignmentsDB
     if not db then return end
@@ -123,10 +136,22 @@ function RA.Log(level, fmt, ...)
     for i = 1, select("#", ...) do args[i] = tostring((select(i, ...))) end
     local ok, msg = pcall(string.format, fmt, unpack(args))
     if not ok then msg = tostring(fmt) end
-    local line = date("%H:%M:%S") .. " [" .. level .. "] " .. msg
-    db.debugLog = db.debugLog or {}
-    table.insert(db.debugLog, line)
-    while #db.debugLog > RA.MAX_LOG_LINES do table.remove(db.debugLog, 1) end
+    local stamp = date("%H:%M:%S")
+    local body = " [" .. level .. "] " .. msg
+    local line = stamp .. body
+    local log = RA.GetDebugLog()
+    -- Newest line first. The same message again right away (e.g. one event
+    -- redrawing the window several times) updates the newest line with a
+    -- count instead of adding a new one.
+    if RA.logLastBody == body and log[1] and log[1]:sub(9, 8 + #body) == body then
+        RA.logRepeat = (RA.logRepeat or 1) + 1
+        line = stamp .. body .. " (x" .. RA.logRepeat .. ")"
+        log[1] = line
+    else
+        RA.logLastBody, RA.logRepeat = body, 1
+        table.insert(log, 1, line)
+        while #log > RA.MAX_LOG_LINES do table.remove(log) end
+    end
     if level == "ERROR" or (db.debug and db.debugEcho) then
         DEFAULT_CHAT_FRAME:AddMessage("|cff888888RA debug:|r " .. line)
     end

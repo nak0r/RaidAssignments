@@ -26,6 +26,9 @@ local editPending = false   -- local edit made but not pushed yet
 local editTimer = nil       -- debounce before pushing a local edit
 local respTimer = nil       -- delay before answering a HELLO / REQ_SYNC
 local resyncFails = {}      -- [sender] = consecutive unusable syncs
+local resyncGaveUpAt = {}   -- [sender] = GetTime() when we stopped asking
+local RESYNC_MAX_TRIES = 3
+local RESYNC_RETRY_AFTER = 60 -- seconds before asking a sender again after giving up
 local lastResyncAt = 0
 local SYNC_WATCHDOG = 15    -- seconds a sync may take from BEGIN to END
 local stagedLive = {} -- [sender] = in-flight live MS list
@@ -181,7 +184,7 @@ end
 
 -- Outgoing lines are paced (a few per tick) so a big full sync cannot flood the
 -- server's addon-message throttle and silently lose the lines at the end.
-local SEND_PER_TICK, SEND_INTERVAL = 4, 0.1
+local SEND_PER_TICK, SEND_INTERVAL = 2, 0.1   -- about 20 lines a second
 local sendQueue, sendQueueHead, sendQueueTail = {}, 1, 0
 local sendFrame = CreateFrame("Frame")
 sendFrame:Hide()
@@ -465,20 +468,48 @@ function Sync.ResetSession()
     lastSentInst, lastSentLeader = nil, false
     Sync.rev, Sync.revAuthor = 0, ""
     editPending, editTimer, respTimer = false, nil, nil
-    resyncFails = {}
+    resyncFails, resyncGaveUpAt = {}, {}
+    -- Drop syncs that were half received from the old group, so the watchdog
+    -- does not report them (or ask for a resync) after we left.
+    for k in pairs(stagedSyncs) do stagedSyncs[k] = nil end
+    for k in pairs(stagedLive) do stagedLive[k] = nil end
+    for k in pairs(stagedEdits) do stagedEdits[k] = nil end
     RA.Log("NOTE", "sync session reset (joined/left a group)")
+end
+
+-- After a loading screen: a read-only member asks for the current state, since
+-- any sync sent while it was loading never arrived. The answer is coalesced on
+-- the sending side, so a raid zoning in together causes one push.
+local lastLoadReqAt = -100
+function Sync.RequestAfterLoading()
+    local ch = Sync.GetAddonMessageChannel()
+    if not ch or not RA.IsReadOnlyMode() then return end
+    if GetTime() - lastLoadReqAt < 10 then return end
+    lastLoadReqAt = GetTime()
+    pcall(SendAddonMessage, Sync.PREFIX, "REQ_SYNC", ch)
+    RA.Log("DEBUG", "requested a fresh sync after a loading screen")
 end
 
 -- Ask the group to send the current state again (limited, so a broken link
 -- cannot cause a request loop).
 function Sync.RequestResync(sender)
-    local fails = (resyncFails[sender] or 0) + 1
-    resyncFails[sender] = fails
-    if fails > 3 then
-        RA.Log("WARN", "giving up on resync after %d unusable syncs from %s", fails - 1, tostring(sender))
-        return
-    end
     local now = GetTime()
+    local fails = (resyncFails[sender] or 0) + 1
+    if fails > RESYNC_MAX_TRIES then
+        local gaveUpAt = resyncGaveUpAt[sender]
+        if not gaveUpAt then
+            resyncGaveUpAt[sender] = now
+            resyncFails[sender] = fails
+            RA.Log("WARN", "giving up on resync after %d unusable syncs from %s; asking again in %ds",
+                RESYNC_MAX_TRIES, tostring(sender), RESYNC_RETRY_AFTER)
+            return
+        elseif now - gaveUpAt < RESYNC_RETRY_AFTER then
+            return
+        end
+        -- The pause is over: start a fresh round of requests.
+        fails, resyncGaveUpAt[sender] = 1, nil
+    end
+    resyncFails[sender] = fails
     if now - lastResyncAt < 3 then return end
     lastResyncAt = now
     local ch = Sync.GetAddonMessageChannel()
@@ -566,6 +597,14 @@ watchFrame:SetScript("OnUpdate", function(self, elapsed)
     if not busy then self:Hide() end
 end)
 
+-- True when an assignment slot holds nothing worth sending.
+local function EntryIsEmpty(val)
+    for _, v in pairs(val) do
+        if v ~= nil and v ~= "" and v ~= "-" then return false end
+    end
+    return true
+end
+
 -- isEdit = true: a local change (or an explicit /ras sync): gets a new, higher
 -- revision so it wins. false: answering a request: sends the current revision.
 function Sync.PushFull(isEdit)
@@ -608,7 +647,10 @@ function Sync.PushFull(isEdit)
     end
 
     for key, val in pairs(store) do
-        if type(val) == "table" then
+        -- Empty slots are not sent: the receiver replaces its whole table, so a
+        -- slot that is left out arrives empty anyway. Most slots are empty, and
+        -- every line sent is one more that can be lost on the way.
+        if type(val) == "table" and not EntryIsEmpty(val) then
             local line
             if val.hymn ~= nil or val.mtt ~= nil then
                 line = table.concat({
@@ -931,6 +973,7 @@ function Sync.HandleAddonMessage(prefix, message, channel, sender)
                 end
                 respTimer = nil               -- we are up to date; no need to answer anyone
                 resyncFails[cleanSender] = nil
+                resyncGaveUpAt[cleanSender] = nil
                 RA.Log("NOTE", "applied synced assignments from %s (seq=%s rev=%s lines=%d)",
                     cleanSender, tostring(seq), tostring(st.rev), st.count)
                 if RA.PP and RA.PP.OnBuffChanged then

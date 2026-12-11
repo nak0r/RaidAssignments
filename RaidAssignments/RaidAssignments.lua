@@ -289,7 +289,7 @@ do
     footerHit:SetScript("OnEnter", function(self)
         RA.BeginAddonTooltip(self, "ANCHOR_TOP")
         GameTooltip:SetText("Made for <SoulShatter> on Warmane: Icecrown.", 1, 1, 1)
-        GameTooltip:AddLine("Quick thanks to Greg, Icecreamz, Swing, HolyP, Remp and Dirty for working through bugs.", 1, 0.82, 0, true)
+        GameTooltip:AddLine("Quick thanks to Greg, Icecreamz, Swing, HolyP, Remp, Dirty, Gopher and Zan for working through bugs.", 1, 0.82, 0, true)
         GameTooltip:Show()
         RA.ApplySolidTooltipStyle(GameTooltip)
     end)
@@ -1866,9 +1866,9 @@ local function HideInfoWidgets(ctx)
     end
 end
 
--- Returns the tab shown on the info screen. Inside ICC / Ruby Sanctum (the
--- raid leader's instance) that raid is selected automatically (the other
--- raid's button is disabled); elsewhere it opens on General.
+-- Returns the tab shown on the info screen. It opens on "Your Assignments"
+-- (General plus the current raid, only the player's own lines). Inside ICC /
+-- Ruby Sanctum (the raid leader's instance) the other raid's button is disabled.
 local function ResolveInfoTab(ctx)
     local inst = RA.LockedInstance()
     if inst ~= ctx.inst then
@@ -1876,7 +1876,7 @@ local function ResolveInfoTab(ctx)
         ctx.tab = nil -- entering or leaving a raid resets a manual choice
     end
     if ctx.tab and RA.TabDisabledByInstance(ctx.tab) then ctx.tab = nil end
-    return ctx.tab or inst or "GEN"
+    return ctx.tab or "MINE"
 end
 
 local function BuildInfoSelector(ctx, selected, y)
@@ -3060,6 +3060,9 @@ rosterSettleFrame:SetScript("OnUpdate", function(self, elapsed)
         if instRequestPending then
             instRequestPending = false
             if Sync.RequestInstance then Sync.RequestInstance() end
+            -- Syncs sent while this client sat on the loading screen are lost;
+            -- read-only members ask for the current assignments again.
+            if Sync.RequestAfterLoading then Sync.RequestAfterLoading() end
         end
     end
 end)
