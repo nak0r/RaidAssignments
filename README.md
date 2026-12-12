@@ -47,7 +47,7 @@ Top row: title (version, raid size/difficulty tag, mode tag) on the left; **Clea
 - **Raid cooldowns:** Innervate (with target), Focus Magic (with target), Aura Mastery (with a Shadow/Fire/Frost aura) and Divine Sacrifice.
 - **Post General Assignments** posts all the cooldowns, and each spell has its own **Post** button. Only checked options are posted.
 
-### ICC
+### ICC (Icecrown Citadel)
 Each section heading is followed, on the line under it and flush left, by a **Select All** checkbox and its own **Post** button. There is no combined ICC report; the master **Select all** on the tab row checks or clears every option on the tab, and the bottom **Announce assignments** button is disabled here.
 - Main Tank and Off Tank (from Roster Main Assist), shown read-only from the Roster tab, with **Select All** / **Post Tanks**.
 - **Lady Deathwhisper**: **Divine Intervention** (Paladin, up to 4 slots; target: Rogue or Druid) and **Tricks of the Trade at Start** (Rogue; target: anyone in the raid). Spec is not detectable, so the Divine Intervention target list shows all Rogues and Druids.
