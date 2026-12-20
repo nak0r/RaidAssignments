@@ -155,7 +155,7 @@ All windows remember their position; `/ras resetpos` clears it.
 | `/ras debug [on\|off\|echo]` | Control debug logging |
 | `/ras log` / `/ras log clear` | Open or clear the log |
 | `/ras channel raid\|rw` | Choose the announcement channel |
-| `/ras loot [N\|on\|off\|clear\|sync\|share on\|share off]` | Open the Loot Tracker window; or with a number print the last N drops to chat; or turn tracking on/off; clear the records; or `sync` to ask the raid for missed drops |
+| `/ras loot [N\|on\|off\|clear\|sync\|status\|share on\|share off]` | Open the Loot Tracker window; or with a number print the last N drops to chat; or turn tracking on/off; clear the records; or `sync` to ask the raid for missed drops |
 
 `/raidassign` and `/raidassignments` accept the same subcommands as `/ras`. Outside a raid, `/ras channel`, `ms`, `sync` and `restore` only print a notice.
 

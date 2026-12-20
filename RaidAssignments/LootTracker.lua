@@ -157,6 +157,24 @@ local function WinnerTotals(rec)
     return totals
 end
 
+-- Class token (WARRIOR...) of a raid member, nil if unknown.
+local function ClassOf(name)
+    if not name then return nil end
+    if name == RA.StripRealm(UnitName("player")) then return (select(2, UnitClass("player"))) end
+    for i = 1, (GetNumRaidMembers() or 0) do
+        local n, _, _, _, _, fileName = GetRaidRosterInfo(i)
+        if n and RA.StripRealm(n) == name then return fileName end
+    end
+    return nil
+end
+
+local function ColorName(name, class)
+    local c = class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
+    if not c then return name end
+    return string.format("|cff%02x%02x%02x%s|r", math.floor(c.r * 255 + 0.5), math.floor(c.g * 255 + 0.5),
+        math.floor(c.b * 255 + 0.5), name)
+end
+
 local function KillIsRecent(kill)
     return kill ~= nil and (GetTime() - kill.at) <= RECENT_KILL_SECONDS
 end
@@ -289,7 +307,7 @@ local function Award(itemId, link, qty, receiver, kind)
     end
     local given = qty
     for _, w in ipairs(rec.winners) do given = given + w.qty end
-    rec.winners[#rec.winners + 1] = { name = receiver, qty = qty }
+    rec.winners[#rec.winners + 1] = { name = receiver, qty = qty, class = ClassOf(receiver) }
     if given > rec.count then rec.count = given end
     ShareRecord(rec)
     RA.Log("INFO", "loot tracker: %s received %s x%d (%s)", receiver, rec.link or tostring(itemId), qty, rec.boss)
@@ -298,8 +316,18 @@ end
 
 -- CHAT_MSG_LOOT: "<name> receives loot: [item]" or "You receive loot: [item]",
 -- with an optional "x<n>" after the link. Only counts within a recent kill.
+local lastNoKillLog = -100
 function Tracker.OnLootChat(msg)
-    if not Enabled() or not KillIsRecent(lastKill) then return end
+    if not Enabled() then return end
+    if not KillIsRecent(lastKill) then
+        -- The usual reason a raider's tracker stays empty: this client never saw the boss die.
+        if GetTime() - lastNoKillLog > 30 and tostring(msg or ""):find("|Hitem:", 1, true) then
+            lastNoKillLog = GetTime()
+            RA.Log("INFO", "loot tracker: loot line ignored, no boss kill seen in the last %d min: %s",
+                RECENT_KILL_SECONDS / 60, tostring(msg))
+        end
+        return
+    end
     msg = tostring(msg or "")
     if msg:sub(1, #PASSED_PREFIX) == PASSED_PREFIX then
         -- "Everyone passed on: [item]": nobody got it.
@@ -462,6 +490,8 @@ local function BuildLine(rec)
     local now = time()
     local names = {}
     local totals = WinnerTotals(rec)
+    local classes = {}
+    for _, w in ipairs(rec.winners) do classes[w.name] = classes[w.name] or w.class or ClassOf(w.name) end
     for name in pairs(totals) do names[#names + 1] = name end
     table.sort(names)
     local head = table.concat({
@@ -471,14 +501,18 @@ local function BuildLine(rec)
     local tail = "\t" .. CleanText(rec.boss) .. "\t" .. CleanText(rec.instance)
     local winners = ""
     for _, name in ipairs(names) do
-        local part = name .. ":" .. totals[name]
+        local part = name .. ":" .. totals[name] .. (classes[name] and (":" .. classes[name]) or "")
         if #head + #winners + #part + #tail + 2 > 250 then break end
         winners = winners .. (winners == "" and "" or ",") .. part
     end
     return head .. "\t" .. winners .. tail
 end
 
+local stats = { sent = 0, received = 0, peers = {} } -- for /ras loot status
+
 local function Transmit(line)
+    stats.sent = stats.sent + 1
+    RA.Log("INFO", "loot tracker sync: sent %s", (line:gsub("\t", " | ")))
     pcall(SendAddonMessage, SYNC_PREFIX, line, "RAID")
 end
 
@@ -520,15 +554,16 @@ local function ScheduleQuery()
 end
 
 local function ParseWinners(text)
-    local out, n = {}, 0
-    for name, qty in tostring(text or ""):gmatch("([^:,]+):(%d+)") do
+    local out, classes, n = {}, {}, 0
+    for name, qty, class in tostring(text or ""):gmatch("([^:,]+):(%d+):?(%u*)") do
         qty = tonumber(qty)
         if qty and qty >= 1 and qty <= MAX_COUNT and n < 40 then
             out[name] = (out[name] or 0) + qty
+            if class ~= "" then classes[name] = class end
             n = n + 1
         end
     end
-    return out
+    return out, classes
 end
 
 -- Merge one received record into the local data. Returns true if we hold
@@ -544,7 +579,7 @@ function Tracker.MergeRemote(f)
     if itemId < 1 or itemId > 1000000 or itemId ~= math.floor(itemId) then return false end
     if count < 1 or count > MAX_COUNT or count ~= math.floor(count) then return false end
     if boss == "" or instance == "" or EMBLEMS[itemId] then return false end
-    local winners = ParseWinners(f[7])
+    local winners, winnerClasses = ParseWinners(f[7])
 
     local now = time()
     local killAt = CanonKillAt(boss, instance, now - killAge)
@@ -568,8 +603,12 @@ function Tracker.MergeRemote(f)
     local given = 0
     for name, qty in pairs(winners) do
         if qty > (mine[name] or 0) then
-            rec.winners[#rec.winners + 1] = { name = name, qty = qty - (mine[name] or 0) }
+            rec.winners[#rec.winners + 1] = { name = name, qty = qty - (mine[name] or 0),
+                class = ClassOf(name) or winnerClasses[name] }
         end
+    end
+    for _, w in ipairs(rec.winners) do
+        if not w.class then w.class = ClassOf(w.name) or winnerClasses[w.name] end
     end
     mine = WinnerTotals(rec)
     for _, qty in pairs(mine) do given = given + qty end
@@ -595,9 +634,19 @@ function Tracker.MergeRemote(f)
 end
 
 function Tracker.OnSyncMessage(message, sender)
-    if not Enabled() or not ShareOn() then return end
     sender = RA.StripRealm(sender or "")
-    if sender == "" or sender == RA.StripRealm(UnitName("player")) or not SenderInRaid(sender) then return end
+    if sender == "" or sender == RA.StripRealm(UnitName("player")) then return end
+    if not Enabled() or not ShareOn() then
+        RA.Log("INFO", "loot tracker sync: message from %s ignored (tracking or sharing is off)", sender)
+        return
+    end
+    if not SenderInRaid(sender) then
+        RA.Log("INFO", "loot tracker sync: message from %s ignored (not in this raid)", sender)
+        return
+    end
+    stats.received = stats.received + 1
+    stats.peers[sender] = GetTime()
+    RA.Log("INFO", "loot tracker sync: received from %s: %s", sender, (tostring(message):gsub("\t", " | ")))
 
     -- At most 100 messages per sender and 10 seconds.
     local r = rate[sender]
@@ -696,6 +745,24 @@ syncFrame:SetScript("OnUpdate", function(self, elapsed)
     local ok, err = pcall(Tracker.SyncTick)
     if not ok then RA.Log("ERROR", "loot tracker sync tick failed: %s", tostring(err)) end
 end)
+
+-- /ras loot status : why is (or isn't) the tracker working here?
+function Tracker.PrintStatus()
+    local db = Db()
+    local drops = db and #db.drops or 0
+    local peers, n = {}, 0
+    for name, at in pairs(stats.peers) do
+        n = n + 1
+        peers[#peers + 1] = name .. " (" .. math.floor(GetTime() - at) .. "s ago)"
+    end
+    local kill = lastKill and (lastKill.boss .. ", " .. math.floor(GetTime() - lastKill.at) .. "s ago") or "none"
+    RA.Notice(("Loot Tracker status: tracking %s, sharing %s, in raid %s, test mode %s."):format(
+        (db and db.enabled) and "ON" or "OFF", ShareOn() and "ON" or "OFF",
+        (GetNumRaidMembers() or 0) > 0 and "yes" or "no", (RaidAssignmentsDB and RaidAssignmentsDB.testMode) and "ON" or "off"))
+    RA.Notice(("last boss kill seen: %s. records: %d. sync messages sent %d, received %d."):format(
+        kill, drops, stats.sent, stats.received))
+    RA.Notice("heard from: " .. (n > 0 and table.concat(peers, ", ") or "nobody yet (they need this build with Share on)"))
+end
 
 -- /ras loot sync : ask the raid for missing drops now.
 function Tracker.RequestSync()
@@ -797,7 +864,7 @@ local rows = {}
 local function DropLine(rec, showBoss, showTime)
     local who = {}
     for _, w in ipairs(rec.winners) do
-        who[#who + 1] = w.name .. (w.qty > 1 and (" x" .. w.qty) or "")
+        who[#who + 1] = ColorName(w.name, w.class or ClassOf(w.name)) .. (w.qty > 1 and (" x" .. w.qty) or "")
     end
     local recipients = #who > 0 and table.concat(who, ", ")
         or (rec.passed and "|cffff3333everyone passed|r" or "|cff888888not awarded yet|r")
@@ -1042,6 +1109,9 @@ function Tracker.Command(arg)
     if not db then return end
     if arg == "sync" then
         Tracker.RequestSync()
+        return
+    elseif arg == "status" then
+        Tracker.PrintStatus()
         return
     elseif arg == "share on" or arg == "share off" then
         db.share = (arg == "share on")
