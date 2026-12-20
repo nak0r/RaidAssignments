@@ -301,7 +301,7 @@ local function Award(itemId, link, qty, receiver, kind)
     if Settle(kind, receiver, itemId) then return end
     local rec = FindRecord(itemId)
     if not rec then
-        if Ignored(itemId, link, false) then return end
+        if not KillIsRecent(lastKill) or Ignored(itemId, link, false) then return end
         rec = Note(lastKill, itemId, link, qty)
         if not rec then return end
     end
@@ -319,16 +319,14 @@ end
 local lastNoKillLog = -100
 function Tracker.OnLootChat(msg)
     if not Enabled() then return end
-    if not KillIsRecent(lastKill) then
-        -- The usual reason a raider's tracker stays empty: this client never saw the boss die.
-        if GetTime() - lastNoKillLog > 30 and tostring(msg or ""):find("|Hitem:", 1, true) then
-            lastNoKillLog = GetTime()
-            RA.Log("INFO", "loot tracker: loot line ignored, no boss kill seen in the last %d min: %s",
-                RECENT_KILL_SECONDS / 60, tostring(msg))
-        end
-        return
-    end
     msg = tostring(msg or "")
+    -- Without a boss kill seen by this client, a line can still complete a drop that is
+    -- already recorded (e.g. received from another player); Award decides.
+    if not KillIsRecent(lastKill) and GetTime() - lastNoKillLog > 30 and msg:find("|Hitem:", 1, true) then
+        lastNoKillLog = GetTime()
+        RA.Log("INFO", "loot tracker: no boss kill seen by this client in the last %d min, loot line only used for known drops: %s",
+            RECENT_KILL_SECONDS / 60, msg)
+    end
     if msg:sub(1, #PASSED_PREFIX) == PASSED_PREFIX then
         -- "Everyone passed on: [item]": nobody got it.
         local link = msg:match("(|c%x+|Hitem:.-|h|r)")
@@ -596,6 +594,13 @@ function Tracker.MergeRemote(f)
         and math.abs(lastKill.killAt - killAt) <= KILL_MATCH_SECONDS and NormBoss(lastKill.boss) == NormBoss(boss) then
         lastKill.killAt = killAt
         lastKill.records[itemId] = lastKill.records[itemId] or rec
+    elseif killAge <= RECENT_KILL_SECONDS and (not lastKill or (lastKill.killAt or 0) < killAt) then
+        -- A kill this client never detected itself (missed pull, dead, out of range): adopt it,
+        -- so its loot windows and chat lines are attributed to it from now on.
+        killCount = killCount + 1
+        lastKill = { id = killCount, boss = boss, instance = instance, at = GetTime() - killAge, killAt = killAt,
+            records = { [itemId] = rec }, rolls = {}, seenRoll = {} }
+        RA.Log("INFO", "loot tracker: adopted kill %s (%s) from another player", boss, instance)
     end
 
     if count > rec.count then rec.count = count end
