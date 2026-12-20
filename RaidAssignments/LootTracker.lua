@@ -100,7 +100,10 @@ end
 
 -- Kill / record identity, shared with the sync code further down ----------------
 
-local KILL_MATCH_SECONDS = 600 -- two sightings of one boss this close together are the same kill
+-- Two sightings of one boss this close together are the same kill. Clients see a death
+-- within a couple of seconds of each other (kill times are sent as ages, so clocks do not
+-- matter), while the same boss can really be killed again a few minutes later.
+local KILL_MATCH_SECONDS = 30
 local ShareRecord              -- queues a record for sharing with the raid (set in the Sync section)
 
 -- Multi-boss encounters list their bosses in whatever order this client saw them die.
@@ -581,7 +584,10 @@ function Tracker.MergeRemote(f)
 
     local now = time()
     local killAt = CanonKillAt(boss, instance, now - killAge)
-    if IsCleared(boss, instance, killAt) then return false end
+    if IsCleared(boss, instance, killAt) then
+        RA.Log("INFO", "loot tracker sync: ignored %s (%s), you cleared that kill (/ras loot sync brings it back)", boss, instance)
+        return false
+    end
 
     local rec = FindKillRecord(boss, instance, killAt, itemId)
     if not rec then
@@ -634,6 +640,9 @@ function Tracker.MergeRemote(f)
     if (rec.passed and given == 0) and not passed then extra = true end
     for name, qty in pairs(mine) do
         if qty > (winners[name] or 0) then extra = true end
+    end
+    for _, w in ipairs(rec.winners) do
+        if w.class and not winnerClasses[w.name] then extra = true end -- we know a class the sender did not say
     end
     return extra, rec
 end
@@ -767,6 +776,10 @@ function Tracker.PrintStatus()
     RA.Notice(("last boss kill seen: %s. records: %d. sync messages sent %d, received %d."):format(
         kill, drops, stats.sent, stats.received))
     RA.Notice("heard from: " .. (n > 0 and table.concat(peers, ", ") or "nobody yet (they need this build with Share on)"))
+    local blocked = db and ((db.cleared and #db.cleared or 0) + (db.clearedBefore and 1 or 0)) or 0
+    if blocked > 0 then
+        RA.Notice("kills you cleared are not taken back from other players. Use /ras loot sync to restore them.")
+    end
 end
 
 -- /ras loot sync : ask the raid for missing drops now.
@@ -775,10 +788,13 @@ function Tracker.RequestSync()
         RA.Notice("Loot Tracker sync needs a raid group, Track drops on and Share with raid on.")
         return
     end
+    -- An explicit request also restores kills that were cleared here.
+    local db = Db()
+    db.cleared, db.clearedBefore = {}, nil
     heardQuery = {}
     queryAt = GetTime()
     syncFrame:Show()
-    RA.Notice("Loot Tracker: asked the raid for missing drops.")
+    RA.Notice("Loot Tracker: asked the raid for missing drops (cleared kills are restored too).")
 end
 
 -- History ---------------------------------------------------------------------
