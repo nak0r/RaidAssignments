@@ -888,6 +888,12 @@ StaticPopupDialogs["RAIDASSIGNMENTS_LOOT_TRACKER_CLEAR"] = {
     button1 = YES,
     button2 = NO,
     OnAccept = function() Tracker.ClearSelected() end,
+    -- The tracker window sits on the FULLSCREEN_DIALOG strata, above normal popups.
+    OnShow = function(self)
+        self:SetFrameStrata("FULLSCREEN_DIALOG")
+        self:SetFrameLevel(((frame and frame:GetFrameLevel()) or 0) + 50)
+    end,
+    OnHide = function(self) self:SetFrameStrata("DIALOG") end,
     timeout = 0,
     whileDead = 1,
     hideOnEscape = 1,
