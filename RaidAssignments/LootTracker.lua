@@ -800,7 +800,7 @@ local function DropLine(rec, showBoss, showTime)
         who[#who + 1] = w.name .. (w.qty > 1 and (" x" .. w.qty) or "")
     end
     local recipients = #who > 0 and table.concat(who, ", ")
-        or (rec.passed and "|cff888888everyone passed|r" or "|cff888888not awarded yet|r")
+        or (rec.passed and "|cffff3333everyone passed|r" or "|cff888888not awarded yet|r")
     local text = ""
     if showTime then text = "[" .. date("%d %b, %H:%M", rec.time) .. "] " end
     if showBoss then text = text .. "|cffffd100" .. rec.boss .. "|r - " end
