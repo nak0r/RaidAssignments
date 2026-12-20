@@ -38,6 +38,10 @@ RA.defaults = {
         blacklistSeeded = false, -- default blacklist items were added (so removing them sticks)
         instances = { icc = false, rs = false, uld = false, naxx = false }, -- none ticked = any raid
     },
+    lootTracker = {     -- Loot Tracker (local, not synced): drops from boss kills
+        enabled = true,
+        drops = {},     -- newest last; see LootTracker.lua
+    },
     msFinal = { accepted = false, list = {} },
     channel = "RAID",   -- "RAID" (/raid) or "RW" (/rw raid warning)
     debug = true,

@@ -71,6 +71,7 @@ Each section (tanks, **Dispellers**, **Paladin Buffs**, **Mana Combos**) has a h
   - **Auto loot boss items:** when you are Master Looter, boss loot (corpse, or a chest up to 20 min after the kill) goes to you automatically. You can filter by quality and add items to a blacklist (shift-click or item ID). Shadowfrost Shard, Fragment of Val'anyr and both Acidic Bloods are blacklisted by default. Quest items are looted normally, and holding Shift skips auto loot.
   - **Only in these raids** limits the Loot Changer to ICC, RS, Ulduar and/or Naxxramas. With none ticked, it works in any raid.
   - A status line shows the current loot method and master looter. Nothing happens in test mode.
+- **Loot Tracker** (last section): **Open Loot Tracker** opens a window with a **History** dropdown of the last 10 raids, a timestamped list of that raid's kills, and the loot of the selected kill with who received each item. Addon users in the raid share what they recorded, so everyone ends up with the same history (no duplicates, several copies of one item are kept); emblems and BoE items from trash are skipped. **Share with raid** turns the sync with other addon users off (`/ras loot share on|off`); **Track drops** turns recording off and **Clear selected** clears the chosen kill.
 
 ## Main spec changes
 1. **Request:** On **Pug Tools**, set **Timer (sec)** and press **Request MS Changes** (leader/assistant). The raid is asked to post `ms <spec>`.
@@ -154,6 +155,7 @@ All windows remember their position; `/ras resetpos` clears it.
 | `/ras debug [on\|off\|echo]` | Control debug logging |
 | `/ras log` / `/ras log clear` | Open or clear the log |
 | `/ras channel raid\|rw` | Choose the announcement channel |
+| `/ras loot [N\|on\|off\|clear\|sync\|share on\|share off]` | Open the Loot Tracker window; or with a number print the last N drops to chat; or turn tracking on/off; clear the records; or `sync` to ask the raid for missed drops |
 
 `/raidassign` and `/raidassignments` accept the same subcommands as `/ras`. Outside a raid, `/ras channel`, `ms`, `sync` and `restore` only print a notice.
 

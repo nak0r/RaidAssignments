@@ -13,6 +13,11 @@ local Loot = {}
 RA.Loot = Loot
 
 Loot.onStatus = nil -- set by the UI: called when the loot method may have changed
+-- Hooks used by LootTracker.lua (it needs the same boss detection, even when the
+-- Loot Changer itself is off):
+Loot.onBossKill = nil    -- called with the boss names when a fight ends in a kill
+Loot.onLootOpened = nil  -- called before auto loot looks at an opened loot window
+Loot.TrackerWants = nil  -- returns true while boss detection is needed for the tracker
 
 -- Raids the optional instance filter can pick (English client names).
 Loot.INSTANCES = {
@@ -27,6 +32,8 @@ local state = {
     inCombat = false,
     boss = false,          -- a boss encounter is active
     alive = {},            -- [guid] = name of tracked bosses still alive
+    fought = {},           -- [name] = true for every boss seen in this fight
+    allowed = false,       -- this fight is in an instance the Loot Changer may act in
     waitEnd = false,       -- we left combat; waiting for the whole raid to leave it
 }
 local bossNames = {}       -- names of bosses seen this raid (used to spot boss corpses)
@@ -231,6 +238,7 @@ end
 local function NeedsDetection()
     if RaidAssignmentsDB and RaidAssignmentsDB.testMode then return false end
     if not RA.InRaid() then return false end
+    if Loot.TrackerWants and Loot.TrackerWants() then return true end
     local c = Cfg()
     if not c then return false end
     if c.autoLoot then return true end
@@ -242,7 +250,10 @@ local function TrackBossUnit(unit)
     local guid, name = UnitGUID(unit), UnitName(unit)
     if guid and not state.alive[guid] then
         state.alive[guid] = name or "?"
-        if name then bossNames[name] = true end
+        if name then
+            bossNames[name] = true
+            state.fought[name] = true
+        end
         return true
     end
     return false
@@ -256,7 +267,9 @@ local function IsActiveWorldBoss(unit)
 end
 
 local function ScanForBosses()
-    if not InAllowedInstance() then return false end
+    -- Outside the Loot Changer's instance filter we still scan when the Loot Tracker
+    -- wants kills; OnBossEngaged then keeps the loot swaps off (state.allowed).
+    if not InAllowedInstance() and not (Loot.TrackerWants and Loot.TrackerWants()) then return false end
     local found = false
     for i = 1, 4 do
         -- No attackable check: some boss units are friendly (e.g. Valithria Dreamwalker).
@@ -296,12 +309,13 @@ end
 local function OnBossEngaged()
     state.boss = true
     state.waitEnd = false
+    state.allowed = InAllowedInstance()
     lastBossTime = GetTime()
     Cancel("group") -- a new pull cancels a pending swap back to group loot
     events:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
     local c = Cfg()
-    RA.Log("INFO", "loot changer: boss combat started")
-    if c and c.masterEnabled and CanChangeMethod() then
+    RA.Log("INFO", "loot changer: boss combat started%s", state.allowed and "" or " (outside the Loot Changer raid filter)")
+    if state.allowed and c and c.masterEnabled and CanChangeMethod() then
         Schedule("master", c.masterDelay or 0, function() Loot.SwapToMaster("boss combat started") end)
     end
 end
@@ -354,9 +368,15 @@ local function GroupSwapStep(heldSince)
 end
 
 local function OnBossEnded(killed)
+    local names = {}
+    for name in pairs(state.fought) do names[#names + 1] = name end
+    table.sort(names)
+    local allowed = state.allowed
     state.boss = false
     state.waitEnd = false
     state.alive = {}
+    state.fought = {}
+    state.allowed = false
     lastBossTime = GetTime()
     events:UnregisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
     RA.Log("INFO", "loot changer: boss combat ended (%s)", killed and "kill" or "left combat")
@@ -368,8 +388,12 @@ local function OnBossEnded(killed)
         Cancel("master")
     end
     local c = Cfg()
-    if c and c.groupEnabled and CanChangeMethod() then
+    if allowed and c and c.groupEnabled and CanChangeMethod() then
         Schedule("group", c.groupDelay or 0, function() GroupSwapStep(nil) end)
+    end
+    if killed and Loot.onBossKill then
+        local ok, err = pcall(Loot.onBossKill, names)
+        if not ok then RA.Log("ERROR", "loot tracker kill hook failed: %s", tostring(err)) end
     end
 end
 
@@ -377,6 +401,8 @@ local function ResetAll()
     for k in pairs(timers) do timers[k] = nil end
     state.inCombat, state.boss, state.waitEnd = false, false, false
     state.alive = {}
+    state.fought = {}
+    state.allowed = false
     lastBossTime = 0
     events:UnregisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
 end
@@ -392,6 +418,7 @@ local function IsBossCorpse()
     end
     return false
 end
+Loot.IsBossCorpse = IsBossCorpse
 
 local function MyCandidateIndex()
     local me = RA.StripRealm(UnitName("player"))
@@ -556,6 +583,11 @@ events:SetScript("OnEvent", function(self, event, ...)
     elseif event == "PARTY_LOOT_METHOD_CHANGED" then
         NotifyStatus()
     elseif event == "LOOT_OPENED" then
+        -- Before auto loot empties the window, so the tracker sees every item.
+        if Loot.onLootOpened then
+            local ok, err = pcall(Loot.onLootOpened)
+            if not ok then RA.Log("ERROR", "loot tracker window hook failed: %s", tostring(err)) end
+        end
         AutoLootBoss()
     elseif event == "LOOT_BIND_CONFIRM" then
         if GetTime() <= autoLootUntil then ConfirmLootSlot((...)) end

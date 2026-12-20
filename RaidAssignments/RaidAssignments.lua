@@ -869,7 +869,7 @@ do
     UI.pugPanel = pugPanel
     pugPanel:SetPoint("TOPLEFT", 0, -2)
     pugPanel:SetWidth(620)
-    pugPanel:SetHeight(804)
+    pugPanel:SetHeight(890)
     pugPanel.reportChecks = {}
     pugPanel:Hide()
 
@@ -1509,6 +1509,17 @@ do
             if not LC.blacklistPending or self.tries >= 5 then self:Hide() end
         end
     end)
+
+    -- Loot Tracker (its own window) ---------------------------------------
+    local ltY = -800
+    MakeSectionLabel(pugPanel, "Loot Tracker", ltY)
+    local ltNote = pugPanel:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    ltNote:SetPoint("TOPLEFT", 10, ltY - 22)
+    ltNote:SetWidth(590)
+    ltNote:SetJustifyH("LEFT")
+    ltNote:SetText("Loot dropped by boss kills and who received it, per encounter. Recorded on this computer only, not synced.")
+    local ltOpen = RA.MakeButton(pugPanel, "Open Loot Tracker", 160, 24, function() RA.LootTracker.ShowWindow() end)
+    ltOpen:SetPoint("TOPLEFT", 36, ltY - 48)
 
     pugPanel.lcUpdate = function()
         local c = LCfg()
@@ -2323,7 +2334,7 @@ function UI.BuildRows()
             end
             pugPanel:Show()
         end
-        scrollChild:SetHeight(804)
+        scrollChild:SetHeight(890)
         return
     end
 
@@ -3005,13 +3016,15 @@ SlashCmdList["RAIDASSIGNMENTS"] = function(msg)
             UI.BuildRows()
             RA.Notice("restored the assignments cleared when you last joined a raid.")
         end
+    elseif cmd == "loot" then
+        if RA.LootTracker and RA.LootTracker.Command then RA.LootTracker.Command(arg) else RA.Notice("Loot Tracker module did not load (LootTracker.lua missing from the addon folder that is running, or it failed to load - check BugSack).") end
     elseif cmd == "resetpos" then
         RaidAssignmentsDB.windowPos = {}
         frame:ClearAllPoints()
         frame:SetPoint("CENTER")
         RA.Notice("saved window positions cleared (other windows reset after /reload).")
     elseif cmd == "help" then
-        RA.Notice("/ras - open window; /ras options; /ras peers [list]; /ras test; /ras sync; /ras ms; /ras debug [on|off|echo]; /ras log [clear]; /ras channel [raid|rw]; /ras resetpos; /ras restore")
+        RA.Notice("/ras - open window; /ras options; /ras peers [list]; /ras test; /ras sync; /ras ms; /ras debug [on|off|echo]; /ras log [clear]; /ras channel [raid|rw]; /ras loot [N|on|off|clear]; /ras resetpos; /ras restore")
     else
         Toggle()
         RA.Notice(frame:IsShown() and "window opened." or "window closed.")

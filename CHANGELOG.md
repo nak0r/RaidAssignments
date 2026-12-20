@@ -2,6 +2,16 @@
 
 All notable changes to RaidAssignments (WotLK 3.3.5a).
 
+## Unreleased
+### New
+- **Loot Tracker:** records the loot that drops from boss kills in raid instances, and who received each item. A drop is picked up from the loot window opened on a boss corpse (or a chest right after a kill), from group loot roll frames, and from "receives loot" chat lines, and counted once per kill. It works whether or not the Loot Changer is on, is local to your computer, is not synced, and records nothing in test mode. Keeps the newest 300 drops.
+- **Loot Tracker sync:** addon users in the same raid share their loot records (own channel, no change to the assignment sync). Kills are matched by boss, instance and an age-based timestamp, so differing computer clocks do not create duplicate kills; merging keeps the larger count and the larger number of copies each player received, so a repeated or late message changes nothing and bosses that drop several copies of one item stay correct. Only changed records are sent, after a random wait, and a client stays quiet when someone else already covered it. Joining, reloading or zooming in asks the raid for missed drops (`/ras loot sync` does it on demand). The **Share with raid** checkbox in the window (or `/ras loot share on|off`) switches sharing on or off; it is on by default and tracking itself keeps working when it is off; records you cleared are not taken back. Chat pairs such as "X won" + "X receives loot" are counted once per copy.
+- **Loot Tracker window:** opened with the **Open Loot Tracker** button in Pug Tools (or `/ras loot`). A **History** dropdown lists the last 10 raids (kills in the same instance less than 6 hours apart); the left list shows that raid's kills with timestamps, and clicking one shows its loot and who received each item. Drops nobody wanted show "everyone passed". Emblems and BoE items from trash are not tracked. **Track drops** switches recording and **Clear selected** removes the chosen kill (after confirmation).
+- **`/ras loot [N|on|off|clear]`:** with no argument opens the window. A number prints the last N drops to chat (default 15). `on`/`off` toggles tracking and `clear` empties the list.
+
+### Changed
+- **Loot Changer boss detection:** the boss scan also runs in any raid while the Loot Tracker is on. Loot swaps still only happen inside the Loot Changer's own raid filter.
+
 ## v0.9.16
 ### Changed
 - **MS spec detection:** new default aliases: `bdk` (Blood Tank), `fdk` (Frost DK), `arp` (Arp Ret), `retri` (Retribution), `disco` (Discipline), and `tank` for Blood Tank, Feral Tank, Protection Paladin and Protection Warrior (each class gets its own tank spec). `sin` no longer matches Assassination. Existing spec lists get these changes once, automatically; your own aliases are kept and specs you deleted are not brought back. No need to click **Reset Defaults**.
