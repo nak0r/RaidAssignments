@@ -91,7 +91,7 @@ function UI.ShowOptionsWindow()
     if not optionsFrame then
         optionsFrame = CreateFrame("Frame", "RaidAssignmentsOptionsFrame", UIParent)
         optionsFrame:SetWidth(240) -- narrowed to fit the heading; re-fitted below
-        optionsFrame:SetHeight(322)
+        optionsFrame:SetHeight(264)
         optionsFrame:SetPoint("CENTER", 0, 20)
         optionsFrame:EnableMouse(true)
         optionsFrame:SetMovable(true)
@@ -116,8 +116,8 @@ function UI.ShowOptionsWindow()
         local closeX = CreateFrame("Button", nil, optionsFrame, "UIPanelCloseButton")
         closeX:SetPoint("TOPRIGHT", -2, -2)
 
-        testButton = RA.MakeButton(optionsFrame, "Test mode: OFF", 140, 26, UI.ToggleTestMode)
-        testButton:SetPoint("TOP", optionsFrame, "TOP", 0, -50)
+        testButton = RA.MakeButton(optionsFrame, "Test mode: OFF", 140, 22, UI.ToggleTestMode)
+        testButton:SetPoint("TOP", optionsFrame, "TOP", 0, -44)
         testButton:SetScript("OnEnter", function(self)
             RA.ShowAddonTooltip(self, "ANCHOR_RIGHT")
             GameTooltip:SetText("Test mode", 1, 1, 1)
@@ -131,8 +131,8 @@ function UI.ShowOptionsWindow()
         end)
         testButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
-        debugButton = RA.MakeButton(optionsFrame, "Debug: OFF", 140, 26, function() UI.SetDebug(not RaidAssignmentsDB.debug) end)
-        debugButton:SetPoint("TOPLEFT", testButton, "BOTTOMLEFT", 0, -12)
+        debugButton = RA.MakeButton(optionsFrame, "Debug: OFF", 140, 22, function() UI.SetDebug(not RaidAssignmentsDB.debug) end)
+        debugButton:SetPoint("TOPLEFT", testButton, "BOTTOMLEFT", 0, -4)
         debugButton:SetScript("OnEnter", function(self)
             RA.ShowAddonTooltip(self, "ANCHOR_RIGHT")
             GameTooltip:SetText("Debug logging", 1, 1, 1)
@@ -142,8 +142,8 @@ function UI.ShowOptionsWindow()
         end)
         debugButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
-        local logButton = RA.MakeButton(optionsFrame, "Log", 140, 26, function() UI.ShowLogWindow() end)
-        logButton:SetPoint("TOPLEFT", debugButton, "BOTTOMLEFT", 0, -12)
+        local logButton = RA.MakeButton(optionsFrame, "Log", 140, 22, function() UI.ShowLogWindow() end)
+        logButton:SetPoint("TOPLEFT", debugButton, "BOTTOMLEFT", 0, -4)
         logButton:SetScript("OnEnter", function(self)
             RA.ShowAddonTooltip(self, "ANCHOR_RIGHT")
             GameTooltip:SetText("Debug Log", 1, 1, 1)
@@ -153,8 +153,8 @@ function UI.ShowOptionsWindow()
         end)
         logButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
-        local peersOptButton = RA.MakeButton(optionsFrame, "Peers", 140, 26, function() UI.ShowPeersWindow() end)
-        peersOptButton:SetPoint("TOPLEFT", logButton, "BOTTOMLEFT", 0, -12)
+        local peersOptButton = RA.MakeButton(optionsFrame, "Peers", 140, 22, function() UI.ShowPeersWindow() end)
+        peersOptButton:SetPoint("TOPLEFT", logButton, "BOTTOMLEFT", 0, -4)
         peersOptButton:SetScript("OnEnter", function(self)
             RA.ShowAddonTooltip(self, "ANCHOR_RIGHT")
             GameTooltip:SetText("Addon Peers", 1, 1, 1)
@@ -164,11 +164,11 @@ function UI.ShowOptionsWindow()
         end)
         peersOptButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
-        ppAutoButton = RA.MakeButton(optionsFrame, "PP Auto-Sync: OFF", 140, 26, UI.TogglePPAutoSync)
-        local specTestButton = RA.MakeButton(optionsFrame, "Spec Tester", 140, 26, function()
+        ppAutoButton = RA.MakeButton(optionsFrame, "PP Auto-Sync: OFF", 140, 22, UI.TogglePPAutoSync)
+        local specTestButton = RA.MakeButton(optionsFrame, "Spec Tester", 140, 22, function()
             if RA.MS and RA.MS.ToggleSpecTester then RA.MS.ToggleSpecTester() end
         end)
-        specTestButton:SetPoint("TOPLEFT", peersOptButton, "BOTTOMLEFT", 0, -12)
+        specTestButton:SetPoint("TOPLEFT", peersOptButton, "BOTTOMLEFT", 0, -4)
         specTestButton:SetScript("OnEnter", function(self)
             RA.ShowAddonTooltip(self, "ANCHOR_RIGHT")
             GameTooltip:SetText("Spec Match Tester", 1, 1, 1)
@@ -178,7 +178,7 @@ function UI.ShowOptionsWindow()
         end)
         specTestButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
-        ppAutoButton:SetPoint("TOPLEFT", specTestButton, "BOTTOMLEFT", 0, -12)
+        ppAutoButton:SetPoint("TOPLEFT", specTestButton, "BOTTOMLEFT", 0, -4)
         ppAutoButton:SetScript("OnEnter", function(self)
             RA.ShowAddonTooltip(self, "ANCHOR_RIGHT")
             GameTooltip:SetText("PallyPower Auto-Sync", 1, 1, 1)
@@ -190,8 +190,21 @@ function UI.ShowOptionsWindow()
         end)
         ppAutoButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
-        local closeOpt = RA.MakeButton(optionsFrame, "Close", 140, 26, function() optionsFrame:Hide() end)
-        closeOpt:SetPoint("TOPLEFT", ppAutoButton, "BOTTOMLEFT", 0, -12)
+        local widgetButton = RA.MakeButton(optionsFrame, "Widget", 140, 22, function()
+            if UI.ShowWidgetWindow then UI.ShowWidgetWindow() end
+        end)
+        widgetButton:SetPoint("TOPLEFT", ppAutoButton, "BOTTOMLEFT", 0, -4)
+        widgetButton:SetScript("OnEnter", function(self)
+            RA.ShowAddonTooltip(self, "ANCHOR_RIGHT")
+            GameTooltip:SetText("Widget", 1, 1, 1)
+            GameTooltip:AddLine("Settings for the on-screen logo that opens RaidAssignments: show/hide, default crown or guild SoulShatter logo, dark or light style, scale and lock.", nil, nil, nil, true)
+            GameTooltip:Show()
+            RA.ApplySolidTooltipStyle(GameTooltip)
+        end)
+        widgetButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+        local closeOpt = RA.MakeButton(optionsFrame, "Close", 140, 22, function() optionsFrame:Hide() end)
+        closeOpt:SetPoint("TOPLEFT", widgetButton, "BOTTOMLEFT", 0, -4)
     end
     UI.UpdateTestButton()
     UI.UpdateDebugButton()
@@ -446,14 +459,23 @@ function UI.ShowLogWindow()
         hint:SetPoint("LEFT", clearLog, "RIGHT", 12, 0)
         hint:SetText("Click in the text and press Ctrl+A / Ctrl+C to copy.")
         -- The newest line is at the top: scroll back up after a refresh.
-        logFrame:SetScript("OnUpdate", function(self)
+        logFrame.dirtyWait = 0
+        logFrame:SetScript("OnUpdate", function(self, elapsed)
+            -- New lines mark the window dirty; it redraws at most 4 times a second.
+            if self.dirty then
+                self.dirtyWait = self.dirtyWait - elapsed
+                if self.dirtyWait <= 0 then
+                    self.dirty, self.dirtyWait = false, 0.25
+                    UI.RefreshLogWindow()
+                end
+            end
             if self.pendingScroll then
                 self.pendingScroll = false
                 self.scroll:SetVerticalScroll(0)
             end
         end)
         RA.logHook = function()
-            if logFrame:IsShown() then UI.RefreshLogWindow() end
+            if logFrame:IsShown() then logFrame.dirty = true end
         end
     end
     RA.ApplySolidBlackWindow(logFrame, "FULLSCREEN_DIALOG")

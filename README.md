@@ -1,8 +1,8 @@
 # RaidAssignments (WotLK 3.3.5a)
 
-Standalone raid assignment manager for Wrath of the Lich King clients (Interface 30300). Pick who handles each raid cooldown or role from your current raid, sync assignments across raid leaders/assistants, and announce the result to raid chat in one click. It only works in raid groups: outside a raid (solo or in a party) the window shows only the **Join a raid to use RaidAssignments** banner and the **Options** button; every other control is hidden. Test mode, Debug, Log and Peers stay reachable from **Options**.
+Standalone raid assignment manager for Wrath of the Lich King clients (Interface 30300). Pick who handles each raid cooldown or role from your current raid, sync assignments across raid leaders/assistants, and announce the result to raid chat in one click. It only works in raid groups: outside a raid (solo or in a party) the window shows only the **Join a raid to use RaidAssignments** banner and the **Options** button; every other control is hidden. Test mode, Debug, Log and Peers stay reachable from **Options**, and the widget and minimap button (see [Widget & minimap button](#widget--minimap-button)) still work.
 
-**Current build:** `0.9.13-mstester` (adds the **Spec Match Tester**, the Pug Tools **Loot Changer**, **PallyPower** integration, the read-only info screen, `[LEADER]` / `[ASSIST]` modes and the accept-based MS finalize countdown; see the [CHANGELOG](CHANGELOG.md)).
+**Current build:** `0.9.17-synctest` (built on `0.9.16-widgettest-default`): sync fixes (syncs handled during combat) and popout buttons for Post, Pug Tools, MS Changes and Only Flasks; see the [CHANGELOG](CHANGELOG.md).
 
 ## Table of Contents
 - [Install](#install)
@@ -13,6 +13,7 @@ Standalone raid assignment manager for Wrath of the Lich King clients (Interface
   - [ICC](#icc)
   - [RS (Ruby Sanctum)](#rs-ruby-sanctum)
   - [Pug Tools](#pug-tools)
+- [Widget & minimap button](#widget--minimap-button)
 - [Main spec changes](#main-spec-changes)
 - [Choosing what gets reported](#choosing-what-gets-reported)
 - [How assignments work](#how-assignments-work)
@@ -48,18 +49,31 @@ Top row: title (version, raid size/difficulty tag, mode tag) on the left; **Clea
 - **Post General Assignments** posts all the cooldowns, and each spell has its own **Post** button. Only checked options are posted.
 
 ### ICC (Icecrown Citadel)
-Each section heading is followed, on the line under it and flush left, by a **Select All** checkbox and its own **Post** button. There is no combined ICC report; the master **Select all** on the tab row checks or clears every option on the tab, and the bottom **Announce assignments** button is disabled here.
-- Main Tank and Off Tank (from Roster Main Assist), shown read-only from the Roster tab, with **Select All** / **Post Tanks**.
-- **Lady Deathwhisper**: **Divine Intervention** (Paladin, up to 4 slots; target: Rogue or Druid) and **Tricks of the Trade at Start** (Rogue; target: anyone in the raid). Spec is not detectable, so the Divine Intervention target list shows all Rogues and Druids.
-- **Valithria Dreamwalker**: **Focus Magic** (Mage; target: healer classes Priest, Paladin, Druid, Shaman).
-- Lich King sections: **Raging Spirits (1,3)** and **Raging Spirits (2,4)** (Rogue/Hunter pairs), **Lich King - Transition Phase 1** (**Hymn of Hope**, Priest; announced as `Hymn of Hope Phase 1: Name`), **Lich King - Valkyr Stuns** (**Holy Wrath**, Paladin), **Lich King - Transition Phase 2** (**Hymn of Hope**, Priest; announced as `Hymn of Hope Phase 2: Name`) and **Hand of Salvation** (with target).
+Every section has its own **Select All** checkbox and **Post** button (flush left under its heading) — there is no combined ICC report, and **Announce assignments** is disabled on this tab. The master **Select all** on the tab row still checks or clears every option.
+
+- **Tanks:** Main Tank and Off Tank (= Roster Main Assist), read-only from the Roster tab (with **Post Tanks**).
+- **Lady Deathwhisper**
+  - **Divine Intervention** — Paladin (up to 4); targets: Rogue or Druid (all of them; spec isn't detectable from the roster).
+  - **Tricks of the Trade at Start** — Rogue; target: anyone in the raid.
+- **Valithria Dreamwalker**
+  - **Focus Magic** — Mage; target: healer classes (Priest, Paladin, Druid, Shaman).
+- **Lich King**
+  - **Raging Spirits (1,3)** and **(2,4)** — Rogue/Hunter pairs.
+  - **Transition Phase 1 / 2** — **Hymn of Hope** (Priest), announced as `Hymn of Hope Phase 1/2: Name`.
+  - **Valkyr Stuns** — **Holy Wrath** (Paladin).
+  - **Hand of Salvation** — Paladin (with target).
 
 ### RS (Ruby Sanctum)
-Each section (tanks, **Dispellers**, **Paladin Buffs**, **Mana Combos**) has a heading in the same format as ICC (label, then **Select All** checkbox and **Post** button on the line under it); the master **Select all** and **Announce assignments** still work on this tab.
-- Outside Main Tank, Outside Adds Tank and Inside Main Tank, shown read-only from the Roster tab (Main Tank, Main Assist and Third Tank) and included in the announcement.
-- **Outside Dispel Main** and **Outside Dispel Backup** (dispeller classes: Priest, Paladin, Shaman, Druid, Mage).
-- **1st Dispel / Hand of Freedom**, **2nd Dispel / Hand of Freedom** and **Inside Judgement of Light** (Paladin only).
-- **Inside Mana Combo** and **Outside Mana Combo**: two dropdowns each (**Hymn of Hope** for Priest and **Mana Tide** for Shaman), with one label per column above the first row. A column is hidden when the raid has no Priest or no Shaman.
+Every section has its own **Select All** checkbox and **Post** button (flush left under its heading), as on ICC. Unlike ICC, the master **Select all** and **Announce assignments** still work on this tab.
+
+- **Tanks:** Outside Main Tank, Outside Adds Tank and Inside Main Tank (= Roster Main Tank, Main Assist and Third Tank), read-only and included in the announcement.
+- **Dispellers**
+  - **Outside Dispel Main / Backup** — Priest, Paladin, Shaman, Druid or Mage.
+  - **1st / 2nd Dispel / Hand of Freedom** — Paladin.
+- **Paladin Buffs**
+  - **Inside Judgement of Light** — Paladin.
+- **Mana Combos**
+  - **Inside / Outside Mana Combo** — **Hymn of Hope** (Priest) + **Mana Tide** (Shaman); a column is hidden without a Priest or Shaman.
 
 ### Pug Tools
 - **Loot Rules** section: **Edit Loot Rules** text box with a **Post Loot Rules** button. Typing makes a draft: an **Accept** button appears below the box. Enter, clicking **Accept**, or simply leaving the box (clicking elsewhere, switching tabs, closing the window) confirms the text and syncs it to every addon user in the raid (read-only users see it but cannot edit); Escape cancels the draft. **Post Loot Rules** and **Announce assignments** accept a pending draft first.
@@ -71,8 +85,16 @@ Each section (tanks, **Dispellers**, **Paladin Buffs**, **Mana Combos**) has a h
   - **Auto loot boss items:** when you are Master Looter, boss loot (corpse, or a chest up to 20 min after the kill) goes to you automatically. You can filter by quality and add items to a blacklist (shift-click or item ID). Shadowfrost Shard, Fragment of Val'anyr and both Acidic Bloods are blacklisted by default. Quest items are looted normally, and holding Shift skips auto loot.
   - **Only in these raids** limits the Loot Changer to ICC, RS, Ulduar and/or Naxxramas. With none ticked, it works in any raid.
   - A status line shows the current loot method and master looter. Nothing happens in test mode.
-- **Loot Tracker** (last section): **Open Loot Tracker** opens a window with a **History** dropdown of the last 10 raids, a timestamped list of that raid's kills, and the loot of the selected kill with who received each item. Addon users in the raid share what they recorded, so everyone ends up with the same history (no duplicates, several copies of one item are kept); emblems and BoE items from trash are skipped. **Share with raid** turns the sync with other addon users off (`/ras loot share on|off`); **Track drops** turns recording off and **Clear selected** clears the chosen kill.
-- **DKP** (next to the Loot Tracker button): a DKP system that can replace QDKP and stays compatible with it. **Open DKP** opens the **DKP Manager** (raid award, decay, options) and from there the **DKP Roster** with three tabs. **Roster:** raid / guild / externals / standby with sortable Net / Total / Spent / Hours and 7-day columns; select a player for **Award +**, **Spend -**, **ZeroSum**, standby, **Change data** (alt / unalt, edit values) and their recent log. **Log:** every change grouped (a raid award, decay or zerosum is one row), with **Undo entry**, **Undo whole group** and **Export**. **Bidding:** the leader or an assistant pastes an item and runs **Start bid**, **Call outbids**, **Call rolls**, **Set winner**, then charges the winner. Raiders say `50` / `bid all` for a plain bid, `25 roll` or `roll 25` for a roll offer (they pay 25 if a roll decides it) and `roll` to join the offer. A higher bid cancels a roll offer. When rolls are called anyone with enough DKP can `/roll` without confirming in chat; highest roll wins at the roll price. Guild members' DKP are stored in the guild note in QDKP's format (`Net:120 Tot:300 Hrs:12`; alts' notes hold their main's name), so QDKP users see the same numbers; if QDKP_V2 is loaded it does the reading and writing instead. Writing needs the guild right to edit the chosen note. Officers share the log and externals in the raid. Commands: `/ras dkp [roster|log|<player>|post [N]|charge|award|raid|zerosum|decay raid\|guild <pct>|undo|alt <alt> <main>|unalt|ext add\|remove|standby add\|remove\|clear|bid [item]|bid outbid\|rolls\|winner\|reroll\|charge\|cancel|notes|source|loot|query|announce|sync|status]`.
+
+## Widget & minimap button
+Open the addon from the on-screen logo widget or the minimap-edge button (both shown by default; settings in **Options > Widget** or `/ras widget`, saved locally and not synced).
+
+- **Widget:** drag to move (unless locked); position/scale saved. Left-click: a small tabbed assignments popup in a raid/test mode (any rank; main window outside a raid) — **Assignments** shows only your assignments (your blessings and your current-raid lines), **Raid** shows leader/assistant (when there are any)/loot mode and rules on top and the current raid's assignments below when ICC/RS is detected. It opens beside the widget logo the first time, then remembers its last location and tab (drag it by the title strip to move it; `/ras resetpos` clears the saved spot), with a border in the configured window border colour. Its button row: **Post** (the Post tab, with one button per configured assignment; hover for the chat lines, right-click to open that assignment in the main window and scroll to it) and **Pug Tools** and **MS Changes** (the main spec list) and **OF** (Only Flasks, when that addon is loaded). Post, Pug Tools and OF are for raid leaders and assistants. Click the widget again, the close button or Escape to close it; it stays current as assignments sync in. Middle-click: main window; right-click: Widget settings. The widget stays on top of all addon windows; the windows themselves stack cleanly (newest/clicked on top), except the read-only popup under the widget.
+- **Minimap button:** drag around the edge (angle saved; round/square maps). Left-click: main window; right-click: Options. Works independently of the widget.
+- **Settings:** tabbed (**Widget** / **Colours**, remembered; the window resizes per tab). Widget tab: Enable, Lock position, Only show in raids (default on), Hide in combat, Show minimap button; Scale 50%–200%; logo set and Style previews. Colours tab: Logo, Glow and Window border colours, Hover effect. Reset (on/unlocked/100%/centred — keeps style, logo and colours) stays on both tabs.
+- **Logo:** Default crown (no dark/light variant) or Guild SoulShatter (dark/light Style). Shared by both buttons, each with its own style; existing users start on Default. Missing guild files (`img\guild\`) disable Guild (fallback: Default) until restored and the UI is reloaded.
+- **Hover & colours:** Glow / Brighten / Grow + glow / None. Logo and Glow colour: Default (original / set accent), Class or Custom. Window border colour (all addon windows): Logo (selected logo colour), Class or Custom.
+- **Animations:** play once on first appearance after login/reload and when a logo is picked (Guild: random of Streak / Neon write-on / Ember ignite). **Test** in Widget settings showcases colours, effects and animations and saves nothing.
 
 ## Main spec changes
 1. **Request:** On **Pug Tools**, set **Timer (sec)** and press **Request MS Changes** (leader/assistant). The raid is asked to post `ms <spec>`.
@@ -116,8 +138,8 @@ Each section (tanks, **Dispellers**, **Paladin Buffs**, **Mana Combos**) has a h
   |---|---|
   | `[LEADER]` | Everything, including the Loot Changer and editing a finalized MS list |
   | `[ASSIST]` | Edit assignments, loot rules and MS changes (until finalized), and announce |
-  | `[READ-ONLY]` | View a read-only info screen with raid info, loot rules, the accepted MS list, assignments and **Your Assignments** |
-  | `[NO RAID]` | Nothing; only **Options** is available |
+  | `[READ-ONLY]` | View a read-only info screen with raid info, loot rules, the accepted MS list, assignments and **Your Assignments**; left-clicking the widget pops the small assignments window out of it instead of opening the main window |
+  | `[NO RAID]` | Nothing in the main window; **Options**, the widget and the minimap button still work (see [Widget & minimap button](#widget--minimap-button)) |
   | `[TEST MODE]` | Use a mock raid (see [Options](#options-test-mode--debug-logging)) |
 
   The ICC/RS tab lock follows the raid leader's instance.
@@ -138,6 +160,7 @@ Each section (tanks, **Dispellers**, **Paladin Buffs**, **Mana Combos**) has a h
 - **Log** (`/ras log`): Scrollable, copyable viewer (last 300 lines, kept across sessions). `/ras log clear` empties it.
 - **Peers** (`/ras peers`): Addon Peers window with detected peers and versions.
 - **PP Auto-Sync**: Off by default. When on, assignments are pushed to PallyPower automatically whenever a Paladin Buff or Aura Mastery dropdown changes, a tab is cleared, or synced assignments arrive (leaders/assistants only, same conditions as the button). Note that it clears PallyPower slots of raid Paladins that have no buff here.
+- **Widget** (`/ras widget`): settings for the on-screen logo widget and minimap button — show/hide, lock, raids-only, hide in combat, logo (Default crown or Guild), dark/light style, scale, hover effect and colours, plus the animation **Test**. See [Widget & minimap button](#widget--minimap-button).
 
 All windows remember their position; `/ras resetpos` clears it.
 
@@ -156,9 +179,10 @@ All windows remember their position; `/ras resetpos` clears it.
 | `/ras debug [on\|off\|echo]` | Control debug logging |
 | `/ras log` / `/ras log clear` | Open or clear the log |
 | `/ras channel raid\|rw` | Choose the announcement channel |
-| `/ras loot [N\|on\|off\|clear\|sync\|status\|share on\|share off]` | Open the Loot Tracker window; or with a number print the last N drops to chat; or turn tracking on/off; clear the records; or `sync` to ask the raid for missed drops |
+| `/ras widget [on\|off\|default\|guild]` | Open/close the Widget window, enable/disable the widget, or pick its logo set |
+| `/ras minimap [dark\|light\|default\|guild]` | Show/hide the minimap button, or pick its guild style / the shared logo set |
 
-`/raidassign` and `/raidassignments` accept the same subcommands as `/ras`. Outside a raid, `/ras channel`, `ms`, `sync` and `restore` only print a notice.
+`/raidassign` and `/raidassignments` accept the same subcommands as `/ras`. Outside a raid, `/ras channel`, `ms`, `sync` and `restore` only print a notice; `/ras widget` and `/ras minimap` work outside a raid.
 
 ## Changelog
 See [CHANGELOG.md](CHANGELOG.md) for the version history.

@@ -21,3 +21,8 @@ DKPWindow.lua
 PallyPower.lua
 Windows.lua
 RaidAssignments.lua
+Hover.lua
+Notify.lua
+MinimapButton.lua
+Widget.lua
+WidgetTest.lua

@@ -24,6 +24,7 @@ Sync.rev = 0
 Sync.revAuthor = ""
 local editPending = false   -- local edit made but not pushed yet
 local editTimer = nil       -- debounce before pushing a local edit
+local maxPeerRev = 0        -- highest revision announced by peers (HELLO/ACK) this session
 local respTimer = nil       -- delay before answering a HELLO / REQ_SYNC
 local resyncFails = {}      -- [sender] = consecutive unusable syncs
 local resyncGaveUpAt = {}   -- [sender] = GetTime() when we stopped asking
@@ -221,17 +222,12 @@ local function WhisperTargetOnline(target)
     return false
 end
 
--- During combat the main queue is held and sent after combat (see
--- RA.RunAfterCombat); the MS queue keeps going.
+-- Both queues keep sending in combat (~20 lines/s, cheap), so a sync that was
+-- already on its way when a pull starts is not cut in half. New full pushes
+-- are not built in combat (see Sync.PushFull).
 local function StartSending()
-    if msQueue[msQueueHead] then
+    if msQueue[msQueueHead] or sendQueue[sendQueueHead] then
         sendFrame:Show()
-    elseif sendQueue[sendQueueHead] then
-        if RA.InCombat() then
-            RA.RunAfterCombat("send", function() if sendQueue[sendQueueHead] then sendFrame:Show() end end, 90)
-        else
-            sendFrame:Show()
-        end
     end
 end
 
@@ -245,7 +241,6 @@ sendFrame:SetScript("OnUpdate", function(self, elapsed)
     sendTimer = sendTimer - elapsed
     if sendTimer > 0 then return end
     sendTimer = SEND_INTERVAL
-    local inCombat = RA.InCombat()
     local budget = SEND_PER_TICK
     while budget > 0 do
         local item = msQueue[msQueueHead]
@@ -258,23 +253,20 @@ sendFrame:SetScript("OnUpdate", function(self, elapsed)
     if not msQueue[msQueueHead] then
         msQueue, msQueueHead, msQueueTail = {}, 1, 0
     end
-    if not inCombat then
-        while budget > 0 do
-            local item = sendQueue[sendQueueHead]
-            if not item then break end
-            sendQueue[sendQueueHead] = nil
-            sendQueueHead = sendQueueHead + 1
-            SendItem(item)
-            budget = budget - 1
-        end
-        if not sendQueue[sendQueueHead] then
-            sendQueue, sendQueueHead, sendQueueTail = {}, 1, 0
-            heldLines = {}
-        end
+    while budget > 0 do
+        local item = sendQueue[sendQueueHead]
+        if not item then break end
+        sendQueue[sendQueueHead] = nil
+        sendQueueHead = sendQueueHead + 1
+        SendItem(item)
+        budget = budget - 1
     end
-    if msQueue[msQueueHead] then return end
+    if not sendQueue[sendQueueHead] then
+        sendQueue, sendQueueHead, sendQueueTail = {}, 1, 0
+        heldLines = {}
+    end
+    if msQueue[msQueueHead] or sendQueue[sendQueueHead] then return end
     self:Hide()
-    if sendQueue[sendQueueHead] then StartSending() end -- in combat: held until it ends
 end)
 
 local function Enqueue(line, ch, target)
@@ -563,6 +555,7 @@ function Sync.ResetSession()
     RA.leaderInstance = nil
     lastSentInst, lastSentLeader = nil, false
     Sync.rev, Sync.revAuthor = 0, ""
+    maxPeerRev = 0
     editPending, editTimer, respTimer = false, nil, nil
     resyncFails, resyncGaveUpAt = {}, {}
     -- Drop syncs that were half received from the old group, so the watchdog
@@ -570,6 +563,7 @@ function Sync.ResetSession()
     for k in pairs(stagedSyncs) do stagedSyncs[k] = nil end
     for k in pairs(stagedLive) do stagedLive[k] = nil end
     for k in pairs(stagedEdits) do stagedEdits[k] = nil end
+    if Sync.ClearPendingApplies then Sync.ClearPendingApplies() end
     RA.Log("NOTE", "sync session reset (joined/left a group)")
 end
 
@@ -660,6 +654,12 @@ function Sync.EvaluateIncoming(sender, st, expected, lootText)
         -- A newer revision may legitimately be empty (somebody pressed Clear).
     else
         -- Older client: no revision to compare, so be conservative.
+        -- Once this client knows a revisioned state, a legacy sync can't be
+        -- ordered against it and would overwrite newer data (old clients
+        -- answer every roster change ~1 s after the real answer): ignore it.
+        if Sync.rev > 0 then
+            return false, "legacy sync without revision ignored (already at rev " .. tostring(Sync.rev) .. ")"
+        end
         if editPending then
             return false, "unsent local edit takes precedence"
         end
@@ -715,12 +715,16 @@ function Sync.PushFull(isEdit)
         -- (however many changes were made); an answer to a request goes back
         -- through ScheduleResponse so peers still stagger and stand down.
         heldEdit = heldEdit or (isEdit and true or false)
+        -- The edit is still unsent: keep it protected from incoming syncs
+        -- until the held push goes out (see EvaluateIncoming).
+        if isEdit then editPending = true end
         if not isEdit then heldAnswerCovered = false end
         RA.RunAfterCombat("pushfull", function()
             local edit, covered = heldEdit, heldAnswerCovered
             heldEdit, heldAnswerCovered = false, false
             if edit then
                 respTimer = nil -- the edit push also answers any pending request
+                editPending = false -- PushFull sets it again if combat resumed
                 Sync.PushFull(true)
             elseif covered then
                 -- e.g. a peer on an older build answered during the fight: the
@@ -736,7 +740,13 @@ function Sync.PushFull(isEdit)
 
     local me = RA.StripRealm(UnitName("player")) or "?"
     if isEdit then
-        Sync.rev = Sync.rev + 1
+        -- After a relog/reload this client restarts at rev 0 while peers still
+        -- hold a higher revision; number the edit above anything they announced,
+        -- or they would ignore it as older.
+        if maxPeerRev > Sync.rev then
+            RA.Log("NOTE", "edit numbered above peers' revision (local %d, peers %d)", Sync.rev, maxPeerRev)
+        end
+        Sync.rev = math.max(Sync.rev, maxPeerRev) + 1
         Sync.revAuthor = me
     elseif Sync.rev == 0 then
         -- First push of this group session: only the leader, with real data.
@@ -835,8 +845,8 @@ function Sync.PushFull(isEdit)
     -- Sync only finalized/accepted MS changes between leader and assistants.
     SendSyncLines(Sync.BuildMSLines(seq, false))
 
-    RA.Log("DEBUG", "pushed full sync seq=%s rev=%d lines=%d (%s) to %s",
-        seq, Sync.rev, sentLines, isEdit and "edit" or "answer", ch)
+    RA.Log("DEBUG", "pushed full sync as %s seq=%s rev=%d lines=%d (%s) to %s t=%.2f",
+        me, seq, Sync.rev, sentLines, isEdit and "edit" or "answer", ch, GetTime())
 end
 
 pendingSyncFrame:SetScript("OnUpdate", function(self, elapsed)
@@ -862,6 +872,7 @@ end)
 -- short debounce, with a new revision so it wins over older data.
 function Sync.SchedulePush()
     if RA.UI.RefreshPreview then RA.UI.RefreshPreview() end -- keep an open Preview window current
+    if RA.UI.RefreshWidgetPopup then RA.UI.RefreshWidgetPopup() end
     if not RaidAssignmentsDB or RaidAssignmentsDB.testMode or RA.IsReadOnlyMode() then return end
     if not Sync.GetAddonMessageChannel() then return end
     editPending = true
@@ -872,6 +883,84 @@ end
 local function DecodeVal(v)
     if not v or v == "-" or v == "" then return nil end
     return v
+end
+
+-- UI refreshes caused by incoming messages wait until after combat.
+local function RefreshHeader()
+    if RA.InCombat() then
+        RA.RunAfterCombat("header", function()
+            if RA.UI.UpdateHeaderStatus then RA.UI.UpdateHeaderStatus() end
+        end, 30)
+    elseif RA.UI.UpdateHeaderStatus then
+        RA.UI.UpdateHeaderStatus()
+    end
+end
+
+local function RefreshAfterInstance()
+    if RA.UI.BuildRows and RA.UI.frame and RA.UI.frame:IsShown() then
+        RA.UI.BuildRows() -- also moves off a tab that just got locked
+    else
+        if RA.UI.UpdateTabStates then RA.UI.UpdateTabStates() end
+        if RA.UI.RefreshPreview then RA.UI.RefreshPreview() end
+        if RA.UI.RefreshWidgetPopup then RA.UI.RefreshWidgetPopup() end
+    end
+end
+
+-- Evaluate a fully received sync and apply it if it wins. Runs at SYNC_END,
+-- or after combat for syncs that finished during a fight (deferred = true).
+local function FinishSync(cleanSender, st, seq, expected, deferred)
+    local lootText = AssembleLoot(st)
+    st.loot = nil
+    local ok, why, action = Sync.EvaluateIncoming(cleanSender, st, expected, lootText)
+    if not ok then
+        RA.Log("WARN", "ignored sync from %s (seq=%s rev=%s): %s",
+            cleanSender, tostring(seq), tostring(st.rev), why)
+        if action == "resync" then
+            Sync.RequestResync(cleanSender)
+        elseif action == "heal" then
+            Sync.ScheduleResponse()   -- the sender is behind: send our newer state
+        elseif action == "settled" then
+            respTimer = nil           -- someone already sent this revision
+            if not deferred then heldAnswerCovered = true end
+        end
+        return
+    end
+    RaidAssignmentsDB.assignments = st.assignments
+    RaidAssignmentsDB.rosterTanks = st.tanks
+    if lootText then RaidAssignmentsDB.lootRules = lootText end
+    if st.rev then
+        Sync.rev = st.rev
+        Sync.revAuthor = st.author or cleanSender
+    end
+    respTimer = nil               -- we are up to date; no need to answer anyone
+    if not deferred then heldAnswerCovered = true end
+    resyncFails[cleanSender] = nil
+    resyncGaveUpAt[cleanSender] = nil
+    RA.Log("NOTE", "applied synced assignments from %s (seq=%s rev=%s lines=%d%s)",
+        cleanSender, tostring(seq), tostring(st.rev), st.count, deferred and ", after combat" or "")
+    if RA.PP and RA.PP.OnBuffChanged then
+        RA.PP.OnBuffChanged()
+    end
+    if RA.UI.frame and RA.UI.frame:IsShown() and not RaidAssignmentsDB.testMode and RA.UI.BuildRows then
+        RA.UI.BuildRows()
+    end
+    if RA.UI.RefreshWidgetPopup then RA.UI.RefreshWidgetPopup() end
+end
+
+-- Syncs that arrived complete during combat, in arrival order.
+local pendingApplies = {}
+
+function Sync.ClearPendingApplies()
+    for i = #pendingApplies, 1, -1 do pendingApplies[i] = nil end
+end
+
+local function ApplyPending()
+    local list = pendingApplies
+    pendingApplies = {}
+    for _, p in ipairs(list) do
+        local ok, err = pcall(FinishSync, p.sender, p.st, p.seq, p.expected, true)
+        if not ok then RA.Log("ERROR", "held sync apply failed: %s", tostring(err)) end
+    end
 end
 
 function Sync.HandleAddonMessage(prefix, message, channel, sender)
@@ -888,7 +977,9 @@ function Sync.HandleAddonMessage(prefix, message, channel, sender)
 
     if op == "HELLO" or op == "ACK" then
         Peers.Record(cleanSender, parts[2], parts[3])
-        if RA.UI.UpdateHeaderStatus then RA.UI.UpdateHeaderStatus() end
+        local peerRev = tonumber(parts[4])
+        if peerRev and peerRev > maxPeerRev then maxPeerRev = peerRev end
+        RefreshHeader()
         if op == "HELLO" then
             Peers.BroadcastPing("ACK", sender) -- whispered to the HELLO sender only
             Sync.BroadcastInstance(true)
@@ -910,7 +1001,7 @@ function Sync.HandleAddonMessage(prefix, message, channel, sender)
 
     if op == "REQ_SYNC" then
         Peers.Record(cleanSender, "?", nil)
-        if RA.UI.UpdateHeaderStatus then RA.UI.UpdateHeaderStatus() end
+        RefreshHeader()
         if not RA.IsReadOnlyMode() and not RaidAssignmentsDB.testMode then
             Sync.ScheduleResponse()
         end
@@ -953,11 +1044,12 @@ function Sync.HandleAddonMessage(prefix, message, channel, sender)
             RA.leaderInstance = { from = cleanSender, inst = inst }
             RA.Log("INFO", "raid leader %s is in: %s", cleanSender, inst and RA.INSTANCE_FULLNAMES[inst] or "no ICC/RS")
             local changed = not (prev and prev.from == cleanSender and prev.inst == inst)
-            if changed and RA.UI.BuildRows and RA.UI.frame and RA.UI.frame:IsShown() then
-                RA.UI.BuildRows() -- also moves off a tab that just got locked
-            elseif changed then
-                if RA.UI.UpdateTabStates then RA.UI.UpdateTabStates() end
-                if RA.UI.RefreshPreview then RA.UI.RefreshPreview() end
+            if changed then
+                if RA.InCombat() then
+                    RA.RunAfterCombat("instui", RefreshAfterInstance, 31)
+                else
+                    RefreshAfterInstance()
+                end
             end
         end
         return
@@ -994,6 +1086,12 @@ function Sync.HandleAddonMessage(prefix, message, channel, sender)
 
     if op == "SYNC_BEGIN" then
         local seq = parts[2] or "0"
+        do
+            local old = stagedSyncs[cleanSender]
+            RA.Log("DEBUG", "sync BEGIN from %s seq=%s rev=%s%s%s t=%.2f", cleanSender, seq, tostring(parts[3]),
+                RA.InCombat() and " (in combat)" or "",
+                (old and old.seq) and (" replaces unfinished seq=" .. tostring(old.seq)) or "", GetTime())
+        end
         stagedSyncs[cleanSender] = {
             seq = seq,
             assignments = {},
@@ -1067,45 +1165,30 @@ function Sync.HandleAddonMessage(prefix, message, channel, sender)
     elseif op == "SYNC_END" then
         local seq = parts[2]
         local st = stagedSyncs[cleanSender]
+        RA.Log("DEBUG", "sync END from %s seq=%s lines=%s/%s%s t=%.2f", cleanSender, seq,
+            (st and st.seq == seq) and tostring(st.count) or "?", tostring(parts[3]),
+            RA.InCombat() and " (in combat)" or "", GetTime())
+        if not (st and st.seq == seq) then
+            RA.Log("WARN", "sync END from %s seq=%s has no matching BEGIN (lost or replaced); ignored", cleanSender, seq)
+        end
         if st and st.seq == seq then
             st.seq = nil -- this payload is finished, whether or not it is applied
             Peers.Record(cleanSender, nil, nil)
-            if RA.UI.UpdateHeaderStatus then RA.UI.UpdateHeaderStatus() end
-
-            local lootText = AssembleLoot(st)
-            st.loot = nil
-            local ok, why, action = Sync.EvaluateIncoming(cleanSender, st, tonumber(parts[3]), lootText)
-            if not ok then
-                RA.Log("WARN", "ignored sync from %s (seq=%s rev=%s): %s",
-                    cleanSender, tostring(seq), tostring(st.rev), why)
-                if action == "resync" then
-                    Sync.RequestResync(cleanSender)
-                elseif action == "heal" then
-                    Sync.ScheduleResponse()   -- the sender is behind: send our newer state
-                elseif action == "settled" then
-                    respTimer = nil           -- someone already sent this revision
+            RefreshHeader()
+            local expected = tonumber(parts[3])
+            if RA.InCombat() then
+                -- Received in full; applying (DB write, UI rebuild, PallyPower)
+                -- waits until combat ends. A held answer of ours is covered by
+                -- this sync in arrival order, as before.
+                if (not expected or expected == st.count) and st.gotTanks and st.rev and st.rev >= Sync.rev then
                     heldAnswerCovered = true
                 end
-            else
-                RaidAssignmentsDB.assignments = st.assignments
-                RaidAssignmentsDB.rosterTanks = st.tanks
-                if lootText then RaidAssignmentsDB.lootRules = lootText end
-                if st.rev then
-                    Sync.rev = st.rev
-                    Sync.revAuthor = st.author or cleanSender
-                end
-                respTimer = nil               -- we are up to date; no need to answer anyone
-                heldAnswerCovered = true
-                resyncFails[cleanSender] = nil
-                resyncGaveUpAt[cleanSender] = nil
-                RA.Log("NOTE", "applied synced assignments from %s (seq=%s rev=%s lines=%d)",
+                pendingApplies[#pendingApplies + 1] = { sender = cleanSender, st = st, seq = seq, expected = expected }
+                RA.RunAfterCombat("syncapply", ApplyPending, 15)
+                RA.Log("DEBUG", "sync from %s (seq=%s rev=%s lines=%d) received in combat; applying after combat",
                     cleanSender, tostring(seq), tostring(st.rev), st.count)
-                if RA.PP and RA.PP.OnBuffChanged then
-                    RA.PP.OnBuffChanged()
-                end
-                if RA.UI.frame and RA.UI.frame:IsShown() and not RaidAssignmentsDB.testMode and RA.UI.BuildRows then
-                    RA.UI.BuildRows()
-                end
+            else
+                FinishSync(cleanSender, st, seq, expected, false)
             end
         end
     elseif op == "ML_BEGIN" then
@@ -1129,7 +1212,7 @@ function Sync.HandleAddonMessage(prefix, message, channel, sender)
         if st and st.seq == parts[2] then
             stagedLive[cleanSender] = nil
             Peers.Record(cleanSender, nil, nil)
-            if RA.UI.UpdateHeaderStatus then RA.UI.UpdateHeaderStatus() end
+            RefreshHeader()
             if RA.MS and RA.MS.ApplyLive then RA.MS.ApplyLive(st, cleanSender) end
         end
     elseif op == "MS_BEGIN" then
@@ -1162,7 +1245,7 @@ function Sync.HandleAddonMessage(prefix, message, channel, sender)
                 stagedSyncs[cleanSender] = nil
             end
             Peers.Record(cleanSender, nil, nil)
-            if RA.UI.UpdateHeaderStatus then RA.UI.UpdateHeaderStatus() end
+            RefreshHeader()
             if RA.MS and RA.MS.ApplyAcceptedSync then
                 RA.MS.ApplyAcceptedSync(msPayload, cleanSender)
             end
