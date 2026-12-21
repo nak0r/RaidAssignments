@@ -402,34 +402,23 @@ function DKP.Award(name, amount, reason)
     return true
 end
 
--- Members who get a raid award: { { name, pct } }. Alts of one player count once; standby
--- members are included; offline / out-of-zone members get the configured percentage.
+-- Members who get a raid award: { { name } }. Alts of one player count once; standby
+-- members are included, offline raid members are not.
 local function Recipients()
     local db = Db()
     local list, seen = {}, {}
-    local function Add(name, pct)
-        if pct <= 0 then return end
+    local function Add(name)
         local main = MainOf(name)
         if seen[main] then return end
         if not (guild[main] or db.externals[main]) and DKP.Mode() ~= "qdkp" then return end
         seen[main] = true
-        list[#list + 1] = { name = name, pct = pct }
-    end
-    local leaderZone
-    for i = 1, (GetNumRaidMembers() or 0) do
-        local n, rank, _, _, _, _, zone = GetRaidRosterInfo(i)
-        if n and rank == 2 then leaderZone = zone end
+        list[#list + 1] = { name = name }
     end
     for i = 1, (GetNumRaidMembers() or 0) do
-        local n, _, _, _, _, _, zone, online = GetRaidRosterInfo(i)
-        if n then
-            local pct = 100
-            if not online then pct = math.min(pct, Num(db.offlinePct)) end
-            if online and leaderZone and zone ~= leaderZone then pct = math.min(pct, Num(db.zonePct)) end
-            Add(RA.StripRealm(n), pct)
-        end
+        local n, _, _, _, _, _, _, online = GetRaidRosterInfo(i)
+        if n and online then Add(RA.StripRealm(n)) end
     end
-    for name in pairs(db.standby) do Add(name, Num(db.standbyPct)) end
+    for name in pairs(db.standby) do Add(name) end
     return list
 end
 
@@ -448,11 +437,8 @@ function DKP.RaidAward(amount, reason)
     local group = "raid|" .. NewId()
     local n, failed = 0, 0
     for _, r in ipairs(Recipients()) do
-        local share = Round(amount * r.pct / 100)
-        if share > 0 then
-            local ok = Change("raid", r.name, share, 0, reason, group)
-            if ok then n = n + 1 else failed = failed + 1 end
-        end
+        local ok = Change("raid", r.name, amount, 0, reason, group)
+        if ok then n = n + 1 else failed = failed + 1 end
     end
     RA.Notice(("DKP: awarded %d DKP to %d players%s%s."):format(amount, n, failed > 0 and (" (" .. failed .. " failed)") or "",
         reason and (", " .. reason) or ""))
@@ -773,8 +759,7 @@ end)
 -- /ras dkp alt <alt> <main> | unalt <alt>
 -- /ras dkp ext add|remove <name>
 -- /ras dkp standby add|remove <name> | standby clear
--- /ras dkp bid [item link] [seconds] | bid outbid | bid rolls | bid winner | bid cancel | bid mode|min|auto   (DKPBid.lua)
--- /ras dkp set offline|zone|standby <pct>
+-- /ras dkp bid [item link] [seconds] | bid outbid | bid rolls | bid winner | bid cancel | bid min|seconds   (DKPBid.lua)
 -- /ras dkp notes officer|public | source auto|qdkp|own
 -- /ras dkp on|off | loot on|off | query on|off | announce on|off | sync on|off | status
 
@@ -824,18 +809,9 @@ function DKP.Command(arg)
         else
             RA.Notice("DKP: /ras dkp notes officer|public (now: " .. tostring(db.noteType) .. ").")
         end
-    elseif cmd == "set" then
-        local key, pct = rest:match("^(%a+)%s+(%d+)$")
-        local map = { offline = "offlinePct", zone = "zonePct", standby = "standbyPct" }
-        if key and map[key] and tonumber(pct) <= 100 then
-            db[map[key]] = tonumber(pct)
-            RA.Notice(("DKP: %s members get %s%% of raid awards."):format(key, pct))
-        else
-            RA.Notice("DKP: /ras dkp set offline|zone|standby <0-100>")
-        end
     elseif cmd == "status" then
-        RA.Notice(("DKP: module %s, %s. Raid award %% - offline %d, other zone %d, standby %d."):format(
-            db.enabled and "ON" or "OFF", DKP.ModeText(), Num(db.offlinePct), Num(db.zonePct), Num(db.standbyPct)))
+        RA.Notice(("DKP: module %s, %s."):format(
+            db.enabled and "ON" or "OFF", DKP.ModeText()))
         local ok, why = DKP.CanWrite()
         RA.Notice(("DKP: you %s change DKP%s. Loot lines %s, !dkp %s, announce %s, sync %s."):format(
             ok and "can" or "cannot", ok and "" or (" (" .. why .. ")"), db.showInLoot and "ON" or "OFF", db.answerQueries and "ON" or "OFF",

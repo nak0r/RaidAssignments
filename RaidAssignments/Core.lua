@@ -51,13 +51,10 @@ RA.defaults = {
         announce = true,       -- announce awards / zerosum / decay in raid chat
         sync = true,           -- share the log and externals with other officers in the raid
         syncMaxRank = 2,       -- guild rank index (0 = guild master) allowed to send DKP data
-        offlinePct = 0,        -- % of a raid award offline members get
-        zonePct = 100,         -- % for members outside the raid leader's zone
-        standbyPct = 100,      -- % for standby members
         externals = {},        -- [name] = { total, spent, hours, class, ver }
         standby = {},          -- [name] = true
         log = {},              -- { id, t, by, name, g, s, kind, reason, group, undone }
-        bid = { seconds = 30, minBid = 1, mode = "highest", autoCharge = false, allowOver = false },
+        bid = { seconds = 30, outbidSeconds = 10, rollSeconds = 15, minBid = 1, allowOver = false },
     },
     msFinal = { accepted = false, list = {} },
     channel = "RAID",   -- "RAID" (/raid) or "RW" (/rw raid warning)

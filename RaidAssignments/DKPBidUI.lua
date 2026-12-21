@@ -153,7 +153,7 @@ local function Refresh()
         local r = DKP.Get(bid.winner)
         local after = r and (" |cff888888(net after: " .. UI.Round(r.net - (bid.charged and 0 or bid.price)) .. ")|r") or ""
         P.result:SetText(("Winner: %s\nPrice: %s%d DKP|r %s%s"):format(bid.winner, UI.GOLD, bid.price,
-            offer and "(roll price)" or "(" .. (DKP.Db().bid.mode or "highest") .. " bid)", after))
+            offer and "(roll price)" or "(their bid)", after))
     else
         P.result:SetText(UI.GREY .. "No winner yet.|r")
     end

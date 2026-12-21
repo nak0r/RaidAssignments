@@ -23,8 +23,6 @@ local function RefreshManager()
     if DKP.SyncStats then sent, received = DKP.SyncStats() end
     W.status:SetText(("Mode: %s\n%s  |  sync: %d sent, %d received"):format(DKP.ModeText(),
         ok and (UI.GREEN .. "you can change DKP|r") or (UI.RED .. why .. "|r"), sent, received))
-    W.percents:SetText(("Raid + standby. Offline %d%%  |  Other zone %d%%  |  Standby %d%%"):format(
-        tonumber(db.offlinePct) or 0, tonumber(db.zonePct) or 0, tonumber(db.standbyPct) or 0))
 end
 
 function DKP.ShowWindow()
@@ -54,7 +52,7 @@ function DKP.ShowWindow()
             DKP.RaidAward(n, r ~= "" and r or nil)
         end)
         award:SetPoint("LEFT", W.reason, "RIGHT", 6, 0)
-        W.percents = UI.Text(f, "GameFontDisableSmall", "", 16, -152, 368)
+        UI.Text(f, "GameFontDisableSmall", "Goes to everyone online in the raid, plus standby.", 16, -152, 368)
 
         local decay = UI.Button(f, "Decay...", 80, function() DKP.ShowDecayWindow() end)
         decay:SetPoint("TOPLEFT", 16, -184)
@@ -78,18 +76,6 @@ end
 
 -- Options ---------------------------------------------------------------------------------------------------
 
-local function PctBox(parent, label, x, y, key)
-    UI.Text(parent, "GameFontHighlight", label, x, y)
-    local eb = UI.Edit(parent, 40, true, 3)
-    eb:SetPoint("TOPLEFT", x + 130, y + 5)
-    eb:SetScript("OnEditFocusLost", function(self)
-        local n = math.max(0, math.min(100, tonumber(self:GetText()) or 0))
-        Db()[key] = n
-        self:SetText(tostring(n))
-    end)
-    return eb
-end
-
 local function NumBox(parent, label, x, y, key, lo, hi)
     UI.Text(parent, "GameFontHighlight", label, x, y)
     local eb = UI.Edit(parent, 40, true, 3)
@@ -105,22 +91,19 @@ end
 local function RefreshOptions()
     if not O.frame or not O.frame:IsShown() then return end
     local db = Db()
-    db.bid = db.bid or {}
+    DKP.BidCfg() -- fills in any bidding setting that was never saved
     O.source:SetText("Source: " .. tostring(db.source))
     O.notes:SetText("Notes: " .. tostring(db.noteType))
-    O.mode:SetText("Price: " .. tostring(db.bid.mode or "highest"))
-    for key, eb in pairs(O.pct) do if not eb:HasFocus() then eb:SetText(tostring(db[key] or 0)) end end
     for key, eb in pairs(O.num) do if not eb:HasFocus() then eb:SetText(tostring(db.bid[key] or 0)) end end
     O.announce:SetChecked(db.announce)
     O.sync:SetChecked(db.sync ~= false)
     O.loot:SetChecked(db.showInLoot)
     O.query:SetChecked(db.answerQueries)
-    O.auto:SetChecked(db.bid.autoCharge)
 end
 
 function DKP.ShowOptions()
     if not O.frame then
-        local f = UI.Window("RaidAssignmentsDKPOptions", 420, 430, "dkpOptions", "DKP Options")
+        local f = UI.Window("RaidAssignmentsDKPOptions", 420, 328, "dkpOptions", "DKP Options")
         O.frame = f
         local db = Db()
 
@@ -139,38 +122,22 @@ function DKP.ShowOptions()
         O.notes:SetPoint("LEFT", O.source, "RIGHT", 6, 0)
         UI.Text(f, "GameFontDisableSmall", "Source auto = QDKP when it is loaded, otherwise this addon. Notes = which guild note holds the DKP.", 16, -70, 388)
 
-        UI.Text(f, "GameFontNormal", "Raid award shares", 16, -100)
-        O.pct = {
-            offlinePct = PctBox(f, "Offline %", 16, -120, "offlinePct"),
-            zonePct = PctBox(f, "Other zone %", 16, -144, "zonePct"),
-            standbyPct = PctBox(f, "Standby %", 16, -168, "standbyPct"),
-        }
-
-        UI.Text(f, "GameFontNormal", "Bidding", 16, -202)
-        db.bid = db.bid or {}
+        UI.Text(f, "GameFontNormal", "Bidding", 16, -100)
         O.num = {
-            seconds = NumBox(f, "Bidding seconds", 16, -222, "seconds", 5, 300),
-            outbidSeconds = NumBox(f, "Outbid seconds", 16, -246, "outbidSeconds", 3, 120),
-            rollSeconds = NumBox(f, "Roll seconds", 16, -270, "rollSeconds", 5, 120),
-            minBid = NumBox(f, "Minimum bid", 16, -294, "minBid", 1, 9999),
+            seconds = NumBox(f, "Bidding seconds", 16, -120, "seconds", 5, 300),
+            outbidSeconds = NumBox(f, "Outbid seconds", 16, -144, "outbidSeconds", 3, 120),
+            rollSeconds = NumBox(f, "Roll seconds", 16, -168, "rollSeconds", 5, 120),
+            minBid = NumBox(f, "Minimum bid", 16, -192, "minBid", 1, 9999),
         }
-        O.mode = UI.Button(f, "", 140, function()
-            Db().bid.mode = (Db().bid.mode == "second") and "highest" or "second"
-            RefreshOptions()
-        end)
-        O.mode:SetPoint("TOPLEFT", 220, -222)
-        O.auto = UI.Check(f, "Charge the winner automatically", function(on) Db().bid.autoCharge = on end)
-        O.auto:SetPoint("TOPLEFT", 214, -244)
-        UI.Text(f, "GameFontDisableSmall", "Price: highest = winner pays the bid, second = one more than the second bid. Roll offers always pay the roll price.", 220, -272, 190)
 
         O.announce = UI.Check(f, "Announce awards in raid chat", function(on) Db().announce = on end)
-        O.announce:SetPoint("TOPLEFT", 12, -326)
+        O.announce:SetPoint("TOPLEFT", 12, -224)
         O.sync = UI.Check(f, "Share log / externals with officers", function(on) Db().sync = on end)
-        O.sync:SetPoint("TOPLEFT", 212, -326)
+        O.sync:SetPoint("TOPLEFT", 212, -224)
         O.loot = UI.Check(f, "Show DKP in the Loot Tracker", function(on) Db().showInLoot = on end)
-        O.loot:SetPoint("TOPLEFT", 12, -350)
+        O.loot:SetPoint("TOPLEFT", 12, -248)
         O.query = UI.Check(f, "Leader answers !dkp", function(on) Db().answerQueries = on end)
-        O.query:SetPoint("TOPLEFT", 212, -350)
+        O.query:SetPoint("TOPLEFT", 212, -248)
         local close = UI.Button(f, "Close", 80, function() f:Hide() end)
         close:SetPoint("BOTTOMRIGHT", -16, 16)
         f:SetScript("OnShow", RefreshOptions)

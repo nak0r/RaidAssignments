@@ -19,8 +19,7 @@
 --     with or without having said "roll" in chat. Only genuine 1-100 rolls count, the
 --     first roll of a player counts. The highest roll wins and pays the roll price;
 --     equal top rolls roll again among themselves.
---   * Without a roll offer the highest plain bid wins and pays it (or one more than the
---     second highest bid when db.bid.mode is "second").
+--   * Without a roll offer the highest plain bid wins and pays it.
 
 local ADDON, RA = ...
 local DKP = RA.DKP
@@ -37,9 +36,9 @@ local function Cfg()
     if b.outbidSeconds == nil then b.outbidSeconds = 10 end
     if b.rollSeconds == nil then b.rollSeconds = 15 end
     if b.minBid == nil then b.minBid = 1 end
-    b.mode = b.mode or "highest"
     return b
 end
+DKP.BidCfg = Cfg
 
 local function Say(text)
     if RaidAssignmentsDB.testMode or not RA.InRaid() then RA.Notice("(bid) " .. text) return end
@@ -339,19 +338,11 @@ function DKP.BidSetWinner()
         local top = Top()
         if not top then RA.Notice("DKP: there are no bids.") return end
         winner, price = top.name, top.amount
-        if cfg.mode == "second" then
-            local second = 0
-            for _, b in pairs(bid.bids) do
-                if b ~= top and b.amount > second then second = b.amount end
-            end
-            price = math.min(top.amount, math.max(cfg.minBid, second + 1))
-        end
     end
     bid.winner, bid.price, bid.winRoll = winner, price, roll
     bid.phase = "done"
     Say(("%s: %s wins for %d DKP%s."):format(bid.item, winner, price, roll and (" (roll " .. roll .. ")") or ""))
     Feed("sys", ("Winner: %s for %d"):format(winner, price))
-    if cfg.autoCharge then DKP.BidCharge() end
     Refresh()
 end
 
@@ -451,7 +442,7 @@ events:SetScript("OnUpdate", function(self, elapsed)
 end)
 
 -- /ras dkp bid [item link] [seconds] | outbid | rolls | winner | reroll | charge | cancel
---              | mode highest|second | min <n> | auto on|off | seconds <n>
+--              | min <n> | seconds <n>
 function DKP.BidCommand(rest)
     rest = RA.Trim(rest or "")
     local cfg = Cfg()
@@ -462,18 +453,10 @@ function DKP.BidCommand(rest)
     if rest == "reroll" then DKP.BidReroll() return end
     if rest == "charge" then DKP.BidCharge() return end
     if rest == "cancel" then DKP.BidCancel() return end
-    local mode = rest:match("^mode%s+(%a+)$")
-    if mode then
-        if mode == "highest" or mode == "second" then cfg.mode = mode; RA.Notice("DKP bid price: " .. mode .. " bid.")
-        else RA.Notice("DKP: /ras dkp bid mode highest|second") end
-        return
-    end
     local min = rest:match("^min%s+(%d+)$")
     if min then cfg.minBid = tonumber(min); RA.Notice("DKP minimum bid: " .. min) return end
     local secs = rest:match("^seconds%s+(%d+)$")
     if secs then cfg.seconds = tonumber(secs); RA.Notice("DKP bidding time: " .. secs .. "s") return end
-    local auto = rest:match("^auto%s+(%a+)$")
-    if auto == "on" or auto == "off" then cfg.autoCharge = (auto == "on"); RA.Notice("DKP bid auto charge " .. auto:upper()) return end
     local item = rest:match("(|c%x+|Hitem:.-|h.-|h|r)")
     local seconds = item and tonumber(rest:match("(%d+)%s*$")) or nil
     DKP.BidStart(item or rest, seconds)
