@@ -57,7 +57,6 @@ RA.defaults = {
         externals = {},        -- [name] = { total, spent, hours, class, ver }
         standby = {},          -- [name] = true
         log = {},              -- { id, t, by, name, g, s, kind, reason, group, undone }
-        bossAwards = { enabled = false, default = 0, bosses = {} },
         bid = { seconds = 30, minBid = 1, mode = "highest", autoCharge = false, allowOver = false },
     },
     msFinal = { accepted = false, list = {} },

@@ -1,6 +1,6 @@
 -- RaidAssignments - DKPManager.lua
 -- DKP Manager: the small home window (Pug Tools "Open DKP" or /ras dkp). Raid award,
--- boss kill award, decay, and the Options / Per-boss popups. Everything per player lives
+-- decay, and the Options popup. Everything per player lives
 -- in the roster window (DKPWindow.lua).
 
 local ADDON, RA = ...
@@ -9,25 +9,11 @@ local UI = DKP.UI
 
 local W = {}   -- widgets of the manager
 local O = {}   -- widgets of the options window
-local B = {}   -- widgets of the per-boss window
 local D = {}   -- widgets of the decay window
 
 local function Db() return DKP.Db() end
 
 -- Manager ---------------------------------------------------------------------------------------------
-
-local function LastBossLine()
-    local log = Db().log
-    for i = #log, 1, -1 do
-        local e = log[i]
-        if e.kind == "boss" and not e.undone then
-            local n = 0
-            for _, x in ipairs(log) do if x.group == e.group and not x.undone then n = n + 1 end end
-            return ("Last: %s +%d to %d players (%s, %s)"):format(e.reason or "boss kill", e.g or 0, n, date("%H:%M", e.t), e.by or "?")
-        end
-    end
-    return "No boss award yet."
-end
 
 local function RefreshManager()
     if not W.frame or not W.frame:IsShown() then return end
@@ -39,14 +25,11 @@ local function RefreshManager()
         ok and (UI.GREEN .. "you can change DKP|r") or (UI.RED .. why .. "|r"), sent, received))
     W.percents:SetText(("Raid + standby. Offline %d%%  |  Other zone %d%%  |  Standby %d%%"):format(
         tonumber(db.offlinePct) or 0, tonumber(db.zonePct) or 0, tonumber(db.standbyPct) or 0))
-    W.bossCB:SetChecked(db.bossAwards.enabled)
-    if not W.bossEB:HasFocus() then W.bossEB:SetText(tostring(db.bossAwards.default or 0)) end
-    W.lastBoss:SetText(LastBossLine())
 end
 
 function DKP.ShowWindow()
     if not W.frame then
-        local f = UI.Window("RaidAssignmentsDKPManager", 400, 360, "dkpManager", "DKP Manager")
+        local f = UI.Window("RaidAssignmentsDKPManager", 400, 282, "dkpManager", "DKP Manager")
         W.frame = f
         W.status = UI.Text(f, "GameFontDisableSmall", "", 16, -40, 368)
 
@@ -73,24 +56,8 @@ function DKP.ShowWindow()
         award:SetPoint("LEFT", W.reason, "RIGHT", 6, 0)
         W.percents = UI.Text(f, "GameFontDisableSmall", "", 16, -152, 368)
 
-        UI.Text(f, "GameFontNormal", "Boss kill award", 16, -184)
-        W.bossCB = UI.Check(f, "Award on boss kill", function(on)
-            Db().bossAwards.enabled = on
-            RefreshManager()
-        end)
-        W.bossCB:SetPoint("TOPLEFT", 12, -200)
-        W.bossEB = UI.Edit(f, 50, true, 5)
-        W.bossEB:SetPoint("LEFT", W.bossCB, "RIGHT", 140, 0)
-        W.bossEB:SetScript("OnEditFocusLost", function(self)
-            Db().bossAwards.default = tonumber(self:GetText()) or 0
-            RefreshManager()
-        end)
-        local perBoss = UI.Button(f, "Per-boss...", 90, function() DKP.ShowBossWindow() end)
-        perBoss:SetPoint("LEFT", W.bossEB, "RIGHT", 10, 0)
-        W.lastBoss = UI.Text(f, "GameFontDisableSmall", "", 16, -230, 368)
-
         local decay = UI.Button(f, "Decay...", 80, function() DKP.ShowDecayWindow() end)
-        decay:SetPoint("TOPLEFT", 16, -262)
+        decay:SetPoint("TOPLEFT", 16, -184)
         local post = UI.Button(f, "Post top 15", 90, function() DKP.Post(15) end)
         post:SetPoint("LEFT", decay, "RIGHT", 4, 0)
         local refresh = UI.Button(f, "Refresh notes", 100, function()
@@ -99,7 +66,7 @@ function DKP.ShowWindow()
         end)
         refresh:SetPoint("LEFT", post, "RIGHT", 4, 0)
 
-        UI.Text(f, "GameFontDisableSmall", "Everything per player (charge, award, history, bidding) is in the Roster window.", 16, -300, 368)
+        UI.Text(f, "GameFontDisableSmall", "Everything per player (charge, award, history, bidding) is in the Roster window.", 16, -222, 368)
         local close = UI.Button(f, "Close", 80, function() f:Hide() end)
         close:SetPoint("BOTTOMRIGHT", -16, 16)
         f:SetScript("OnShow", function() DKP.RequestRoster(); RefreshManager() end)
@@ -211,56 +178,6 @@ function DKP.ShowOptions()
     RA.ApplySolidBlackWindow(O.frame, "FULLSCREEN_DIALOG")
     O.frame:Show()
     RefreshOptions()
-end
-
--- Per-boss amounts ----------------------------------------------------------------------------------------------
-
-local function RefreshBoss()
-    if not B.frame or not B.frame:IsShown() then return end
-    local cfg = Db().bossAwards
-    local names = {}
-    for name in pairs(cfg.bosses) do names[#names + 1] = name end
-    table.sort(names)
-    local lines = { ("Default (all other bosses): %d DKP"):format(tonumber(cfg.default) or 0) }
-    for _, name in ipairs(names) do lines[#lines + 1] = ("%s: %d DKP"):format(name, tonumber(cfg.bosses[name]) or 0) end
-    B.list:SetText(table.concat(lines, "\n"))
-end
-
-function DKP.ShowBossWindow()
-    if not B.frame then
-        local f = UI.Window("RaidAssignmentsDKPBoss", 360, 330, "dkpBoss", "Boss award amounts")
-        B.frame = f
-        UI.Text(f, "GameFontDisableSmall", "Names are the boss names as the game reports them (Lady Deathwhisper, Professor Putricide...).", 16, -42, 330)
-        UI.Text(f, "GameFontHighlight", "Boss", 16, -76)
-        B.name = UI.Edit(f, 150, false, 40)
-        B.name:SetPoint("TOPLEFT", 56, -71)
-        UI.Text(f, "GameFontHighlight", "DKP", 222, -76)
-        B.amount = UI.Edit(f, 44, true, 5)
-        B.amount:SetPoint("TOPLEFT", 254, -71)
-        local set = UI.Button(f, "Set", 60, function()
-            local name, n = RA.Trim(B.name:GetText() or ""), tonumber(B.amount:GetText())
-            if name == "" or not n then RA.Notice("DKP: enter a boss name and an amount.") return end
-            Db().bossAwards.bosses[name] = n
-            RefreshBoss()
-        end)
-        set:SetPoint("TOPLEFT", 16, -102)
-        local remove = UI.Button(f, "Remove", 70, function()
-            Db().bossAwards.bosses[RA.Trim(B.name:GetText() or "")] = nil
-            RefreshBoss()
-        end)
-        remove:SetPoint("LEFT", set, "RIGHT", 4, 0)
-        local pane = UI.Pane(f)
-        pane:SetPoint("TOPLEFT", 14, -136)
-        pane:SetPoint("BOTTOMRIGHT", -14, 50)
-        B.list = UI.Text(pane, "GameFontHighlightSmall", "", 8, -8, 310)
-        B.list:SetJustifyV("TOP")
-        local close = UI.Button(f, "Close", 80, function() f:Hide() end)
-        close:SetPoint("BOTTOMRIGHT", -16, 16)
-        f:SetScript("OnShow", RefreshBoss)
-    end
-    RA.ApplySolidBlackWindow(B.frame, "FULLSCREEN_DIALOG")
-    B.frame:Show()
-    RefreshBoss()
 end
 
 -- Decay -----------------------------------------------------------------------------------------------------------

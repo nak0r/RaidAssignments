@@ -3030,7 +3030,7 @@ SlashCmdList["RAIDASSIGNMENTS"] = function(msg)
         frame:SetPoint("CENTER")
         RA.Notice("saved window positions cleared (other windows reset after /reload).")
     elseif cmd == "help" then
-        RA.Notice("/ras - open window; /ras options; /ras peers [list]; /ras test; /ras sync; /ras ms; /ras debug [on|off|echo]; /ras log [clear]; /ras channel [raid|rw]; /ras loot [N|on|off|clear]; /ras dkp [player|post|charge|award|raid|zerosum|decay|undo|alt|ext|standby|boss|bid|status]; /ras resetpos; /ras restore")
+        RA.Notice("/ras - open window; /ras options; /ras peers [list]; /ras test; /ras sync; /ras ms; /ras debug [on|off|echo]; /ras log [clear]; /ras channel [raid|rw]; /ras loot [N|on|off|clear]; /ras dkp [player|post|charge|award|raid|zerosum|decay|undo|alt|ext|standby|bid|status]; /ras resetpos; /ras restore")
     else
         Toggle()
         RA.Notice(frame:IsShown() and "window opened." or "window closed.")

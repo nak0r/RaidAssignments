@@ -37,8 +37,6 @@ local function Db()
         db.externals = db.externals or {}
         db.log = db.log or {}
         db.standby = db.standby or {}
-        db.bossAwards = db.bossAwards or { enabled = false, default = 0, bosses = {} }
-        db.bossAwards.bosses = db.bossAwards.bosses or {}
     end
     return db
 end
@@ -287,7 +285,7 @@ end
 
 local function NewId() return ("%x%04x"):format(time(), math.random(0, 65535)) end
 
--- kind: charge, award, raid, boss, zerosum, decay, adjust, bid, roll (a sale decided by bidding / by a roll)
+-- kind: charge, award, raid, zerosum, decay, adjust, bid, roll (a sale decided by bidding / by a roll)
 local function AddLog(kind, name, gain, spend, reason, group, roll)
     local db = Db()
     local e = { id = NewId(), t = time(), by = Me(), name = name, g = gain, s = spend, kind = kind,
@@ -296,13 +294,6 @@ local function AddLog(kind, name, gain, spend, reason, group, roll)
     while #db.log > MAX_LOG do table.remove(db.log, 1) end
     DKP.OnLogAdded(e)
     return e
-end
-
-function DKP.LogHasGroup(group)
-    for _, e in ipairs(Db().log) do
-        if e.group == group then return true end
-    end
-    return false
 end
 
 -- Writing (own mode) --------------------------------------------------------------------------------
@@ -442,8 +433,8 @@ local function Recipients()
     return list
 end
 
--- Gives `amount` DKP to everyone eligible. kind "raid" or "boss"; group ties the entries together.
-function DKP.RaidAward(amount, reason, kind, group)
+-- Gives `amount` DKP to everyone eligible. group ties the entries together.
+function DKP.RaidAward(amount, reason)
     amount = Round(Num(amount))
     if amount <= 0 then RA.Notice("DKP: raid award needs a positive amount.") return false end
     if not Writable() then return false end
@@ -454,12 +445,12 @@ function DKP.RaidAward(amount, reason, kind, group)
         DKP.RefreshWindow()
         return true
     end
-    group = group or ("raid|" .. NewId())
+    local group = "raid|" .. NewId()
     local n, failed = 0, 0
     for _, r in ipairs(Recipients()) do
         local share = Round(amount * r.pct / 100)
         if share > 0 then
-            local ok = Change(kind or "raid", r.name, share, 0, reason, group)
+            local ok = Change("raid", r.name, share, 0, reason, group)
             if ok then n = n + 1 else failed = failed + 1 end
         end
     end
@@ -556,7 +547,7 @@ function DKP.Undo(id)
     return false
 end
 
--- Undoes every entry of a group (a raid award, boss kill, decay or zerosum) that is not undone yet.
+-- Undoes every entry of a group (a raid award, decay or zerosum) that is not undone yet.
 function DKP.UndoGroup(group)
     if not group then RA.Notice("DKP: that entry has no group.") return false end
     local ids = {}
@@ -731,41 +722,6 @@ function DKP.Post(limit)
     end
 end
 
--- Boss kill awards ----------------------------------------------------------------------------------------
-
-local pendingBoss -- { at, amount, boss, group }
-
-local function BossAmount(names)
-    local cfg = Db().bossAwards
-    for _, n in ipairs(names or {}) do
-        local v = cfg.bosses[n]
-        if v ~= nil then return Num(v), n end
-    end
-    return Num(cfg.default), names and names[1]
-end
-
-function DKP.OnBossKill(names)
-    local db = Db()
-    if not db or not db.enabled or not db.bossAwards.enabled then return end
-    if RaidAssignmentsDB.testMode or not RA.InRaid() then return end
-    if not DKP.CanWrite() then return end
-    local amount, boss = BossAmount(names)
-    if amount <= 0 then return end
-    local sorted = {}
-    for _, n in ipairs(names or {}) do sorted[#sorted + 1] = n end
-    table.sort(sorted)
-    local group = "boss|" .. table.concat(sorted, "+") .. "|" .. math.floor(time() / 120)
-    -- A random wait lets another officer's addon award first; its log entry then blocks ours.
-    pendingBoss = { at = GetTime() + 3 + math.random() * 5, amount = amount, boss = boss or "boss kill", group = group }
-end
-
-function DKP.WantsBossDetection()
-    local db = Db()
-    if not db or not db.enabled or not db.bossAwards.enabled or not RA.InRaid() then return false end
-    local _, instanceType = IsInInstance()
-    return instanceType == "raid"
-end
-
 -- Chat query: "!dkp" answers with the sender's own DKP ---------------------------------------------------------
 
 local lastWhisper = {}
@@ -804,36 +760,6 @@ events:SetScript("OnEvent", function(self, event, ...)
     end, ...)
     if not ok then RA.Log("ERROR", "dkp %s failed: %s", tostring(event), tostring(err)) end
 end)
-events:SetScript("OnUpdate", function(self, elapsed)
-    if pendingBoss and GetTime() >= pendingBoss.at then
-        local p = pendingBoss
-        pendingBoss = nil
-        local ok, err = pcall(function()
-            if DKP.LogHasGroup(p.group) then
-                RA.Log("INFO", "dkp: boss award for %s already done by another officer", p.boss)
-            else
-                DKP.RaidAward(p.amount, p.boss, "boss", p.group)
-            end
-        end)
-        if not ok then RA.Log("ERROR", "dkp boss award failed: %s", tostring(err)) end
-    end
-end)
-
--- Hooks into the Loot Changer's boss detection (LootTracker.lua installed its own first).
-do
-    local Loot = RA.Loot
-    if Loot then
-        local prevKill, prevWants = Loot.onBossKill, Loot.TrackerWants
-        Loot.onBossKill = function(names)
-            if prevKill then pcall(prevKill, names) end
-            DKP.OnBossKill(names)
-        end
-        Loot.TrackerWants = function()
-            return (prevWants and prevWants() or false) or DKP.WantsBossDetection()
-        end
-    end
-end
-
 -- Commands ----------------------------------------------------------------------------------------------------------
 -- /ras dkp                           open the DKP Manager (Roster / Log / Bidding are tabs of the roster window)
 -- /ras dkp roster | log              open the roster window on that tab
@@ -847,7 +773,6 @@ end
 -- /ras dkp alt <alt> <main> | unalt <alt>
 -- /ras dkp ext add|remove <name>
 -- /ras dkp standby add|remove <name> | standby clear
--- /ras dkp boss on|off | boss default <n> | boss <name> <n> | boss list
 -- /ras dkp bid [item link] [seconds] | bid outbid | bid rolls | bid winner | bid cancel | bid mode|min|auto   (DKPBid.lua)
 -- /ras dkp set offline|zone|standby <pct>
 -- /ras dkp notes officer|public | source auto|qdkp|own
@@ -912,9 +837,8 @@ function DKP.Command(arg)
         RA.Notice(("DKP: module %s, %s. Raid award %% - offline %d, other zone %d, standby %d."):format(
             db.enabled and "ON" or "OFF", DKP.ModeText(), Num(db.offlinePct), Num(db.zonePct), Num(db.standbyPct)))
         local ok, why = DKP.CanWrite()
-        RA.Notice(("DKP: you %s change DKP%s. Boss awards %s (default %d). Loot lines %s, !dkp %s, announce %s, sync %s."):format(
-            ok and "can" or "cannot", ok and "" or (" (" .. why .. ")"), db.bossAwards.enabled and "ON" or "OFF",
-            Num(db.bossAwards.default), db.showInLoot and "ON" or "OFF", db.answerQueries and "ON" or "OFF",
+        RA.Notice(("DKP: you %s change DKP%s. Loot lines %s, !dkp %s, announce %s, sync %s."):format(
+            ok and "can" or "cannot", ok and "" or (" (" .. why .. ")"), db.showInLoot and "ON" or "OFF", db.answerQueries and "ON" or "OFF",
             db.announce and "ON" or "OFF", db.sync ~= false and "ON" or "OFF"))
     elseif cmd == "post" then DKP.Post(tonumber(rest) or 15)
     elseif cmd == "charge" or cmd == "award" or cmd == "zerosum" then
@@ -958,21 +882,6 @@ function DKP.Command(arg)
         if sub == "clear" then DKP.ClearStandby()
         elseif (sub == "add" or sub == "remove") and name ~= "" then DKP.SetStandby(name, sub == "add")
         else RA.Notice("DKP: /ras dkp standby add|remove <name>  or  standby clear") end
-    elseif cmd == "boss" then
-        local cfg = db.bossAwards
-        if rest == "on" or rest == "off" then
-            cfg.enabled = (rest == "on")
-            RA.Notice("DKP boss kill awards " .. (cfg.enabled and "ON." or "OFF."))
-        elseif rest == "list" then
-            RA.Notice(("DKP boss awards %s, default %d DKP."):format(cfg.enabled and "ON" or "OFF", Num(cfg.default)))
-            for name, v in pairs(cfg.bosses) do RA.Notice(("  %s: %d"):format(name, Num(v))) end
-        else
-            local name, n = rest:match("^(.-)%s+(%d+)$")
-            if name == "default" then cfg.default = tonumber(n); RA.Notice("DKP: default boss award " .. n .. ".")
-            elseif name and name ~= "" then cfg.bosses[name] = tonumber(n); RA.Notice(("DKP: %s awards %s."):format(name, n))
-            else RA.Notice("DKP: /ras dkp boss on|off|list  or  boss default <n>  or  boss <name> <n>") end
-        end
-        DKP.RefreshWindow()
     elseif cmd == "roster" or cmd == "log" then
         if DKP.ShowRoster then DKP.ShowRoster(cmd == "log" and "log" or "roster") end
     elseif cmd == "bid" or cmd == "bids" then

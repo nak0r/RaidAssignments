@@ -528,7 +528,7 @@ local function BuildLogPanel(panel)
     local export = UI.Button(panel, "Export", 80, ShowExport)
     export:SetPoint("LEFT", undoGroup, "RIGHT", 4, 0)
     UI.Text(panel, "GameFontDisableSmall",
-        "A group is one raid award, boss kill, decay or zerosum. Undone entries are greyed. Roll sales show the winning roll.", 0, -424, 812)
+        "A group is one raid award, decay or zerosum. Undone entries are greyed. Roll sales show the winning roll.", 0, -424, 812)
 end
 
 function DKP.ShowRoster(tab)
