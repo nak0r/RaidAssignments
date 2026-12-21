@@ -222,10 +222,64 @@ end
 
 -- The kill a loot source belongs to, or nil. A boss corpse counts, and so does
 -- an object (chest) when no unit is targeted or under the mouse; trash corpses do not.
+local function HasBoss(boss, name)
+    for part in tostring(boss):gmatch("[^+]+") do
+        if part:match("^%s*(.-)%s*$") == name then return true end
+    end
+    return false
+end
+
+local function NewKill(boss, instance, age, killAt)
+    killCount = killCount + 1
+    return { id = killCount, boss = boss, instance = instance, at = GetTime() - age, killAt = killAt,
+        records = {}, rolls = {}, seenRoll = {} }
+end
+
+-- Name of the dead raid boss being looted, nil for anything else.
+local function BossCorpseName()
+    for _, unit in ipairs({ "target", "mouseover" }) do
+        if UnitExists(unit) and UnitIsDead(unit) and UnitClassification(unit) == "worldboss" then
+            return UnitName(unit)
+        end
+    end
+    return nil
+end
+
+-- The kill of the boss whose corpse is being looted. The fight does not always end as
+-- a detected kill, and the loot must not land on the boss killed before it.
+local corpseKill
+local function CorpseKill(name)
+    if KillIsRecent(lastKill) and HasBoss(lastKill.boss, name) then return lastKill end
+    local instance = GetInstanceInfo() or "Unknown instance"
+    if KillIsRecent(corpseKill) and corpseKill.boss == name and corpseKill.instance == instance then
+        return corpseKill
+    end
+    -- An earlier boss looted late: go back to its recorded kill.
+    local db = Db()
+    for i = #db.drops, 1, -1 do
+        local rec = db.drops[i]
+        local age = time() - KillTime(rec)
+        if rec.instance == instance and age <= RECENT_KILL_SECONDS and HasBoss(rec.boss, name) then
+            corpseKill = NewKill(rec.boss, instance, age, KillTime(rec))
+            return corpseKill
+        end
+    end
+    lastKill = NewKill(name, instance, 0, time())
+    RA.Log("INFO", "loot tracker: kill %s (%s) taken from its corpse, the fight was not detected as a kill", name, instance)
+    return lastKill
+end
+
+local function DeadCreature(unit)
+    return UnitExists(unit) and UnitIsDead(unit) and not UnitIsPlayer(unit)
+end
+
 local function SourceKill()
+    local name = BossCorpseName()
+    if name then return CorpseKill(name), true end
     if not KillIsRecent(lastKill) then return nil end
     if RA.Loot.IsBossCorpse() then return lastKill, true end
-    if not UnitExists("target") and not UnitExists("mouseover") then return lastKill, false end
+    -- No corpse involved: a chest.
+    if not DeadCreature("target") and not DeadCreature("mouseover") then return lastKill, false end
     return nil
 end
 
@@ -302,12 +356,10 @@ end
 -- Adds a recipient to the item's record.
 local function Award(itemId, link, qty, receiver, kind)
     if Settle(kind, receiver, itemId) then return end
+    -- A chat line cannot say where an item came from (trash, another boss), so it only
+    -- names the recipient of a drop seen on a corpse, chest or roll frame.
     local rec = FindRecord(itemId)
-    if not rec then
-        if not KillIsRecent(lastKill) or Ignored(itemId, link, false) then return end
-        rec = Note(lastKill, itemId, link, qty)
-        if not rec then return end
-    end
+    if not rec then return end
     local given = qty
     for _, w in ipairs(rec.winners) do given = given + w.qty end
     rec.winners[#rec.winners + 1] = { name = receiver, qty = qty, class = ClassOf(receiver) }
