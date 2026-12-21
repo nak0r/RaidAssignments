@@ -28,8 +28,24 @@ frame:SetScript("OnDragStop", function(self)
 end)
 frame:Hide()
 
-RA.ApplySolidBlackWindow(frame, "DIALOG")
-frame:HookScript("OnShow", function(self) RA.ApplySolidBlackWindow(self, "DIALOG") end)
+-- The main window's border matches the selected logo colour (resolved in
+-- the widget's style). Hover.lua loads after this file, so the colour is
+-- only available from ADDON_LOADED on; until then the border is the usual
+-- gold and the first re-apply (ADDON_LOADED / opening) recolours it. It
+-- uses FULLSCREEN_DIALOG like every other addon window so the windows
+-- stack cleanly over each other (see ApplySolidBlackWindow).
+local function ApplyMainBorder()
+    local r, g, b
+    if UI.SelectedLogoColor then
+        local widgetDB = RaidAssignmentsDB and RaidAssignmentsDB.widget
+        r, g, b = UI.SelectedLogoColor(widgetDB and widgetDB.style)
+    end
+    RA.ApplySolidBlackWindow(frame, "FULLSCREEN_DIALOG", r, g, b)
+end
+UI.ApplyMainWindowBorder = ApplyMainBorder
+
+ApplyMainBorder()
+frame:HookScript("OnShow", function(self) ApplyMainBorder() end)
 
 local addonVersion = GetAddOnMetadata(ADDON, "Version")
 local baseTitleText = "RaidAssignments" .. (addonVersion and (" v" .. addonVersion) or "")
@@ -2362,6 +2378,7 @@ function UI.BuildRows()
     buffPostButton:Hide()
     local lastTitle = nil
     local lastGroup = nil
+    UI.scrollTargets = {} -- section title / group -> y offset, for the popup's right-click
     local spellButtonDone = {}
     local anyVisible = false
     local comboHeaderDone = {}
@@ -2395,6 +2412,7 @@ function UI.BuildRows()
                         -- Encounter/section heading: label on top, "Select All" checkbox and
                         -- Post button on the line under it, flush left.
                         local heading = MakeLeftSectionLabel(scrollChild, grp.label, y)
+                        UI.scrollTargets[def.group] = -y
                         table.insert(rows, heading)
                         local selectCB = MakeGroupSelect(def.group, heading, "Select All", readOnly)
                         MakeGroupPostButton(def.group, 170):SetPoint("LEFT", selectCB, "LEFT", POST_GAP, 0)
@@ -2404,6 +2422,7 @@ function UI.BuildRows()
                     -- An encounter whose only section has its own name needs no second heading.
                     if not (IsHeadedGroup(grp) and def.title == grp.label) then
                         local titleLabel = MakeLeftSectionLabel(scrollChild, def.title, y)
+                        UI.scrollTargets[def.title] = -y
                         table.insert(rows, titleLabel)
                         if currentTab == "GEN" and def.title == "Paladin Buffs" then
                             buffPostButton:ClearAllPoints()
@@ -2438,6 +2457,7 @@ function UI.BuildRows()
                 -- spell's first row, flush left like the heading Post buttons.
                 if grp and grp.spell and not spellButtonDone[def.group] then
                     spellButtonDone[def.group] = true
+                    UI.scrollTargets[def.group] = -y
                     MakeGroupPostButton(def.group, 130):SetPoint("TOPLEFT", scrollChild, "TOPLEFT", 8, y)
                     y = y - 24
                 end
@@ -2901,13 +2921,24 @@ local function Toggle()
     if frame:IsShown() then
         frame:Hide()
     else
-        RA.ApplySolidBlackWindow(frame, "DIALOG")
+        ApplyMainBorder()
         Peers.BroadcastPing("HELLO")
         if RA.IsReadOnlyMode() and Sync.GetAddonMessageChannel() then
             Sync.Send("REQ_SYNC")
         end
         UI.BuildRows()
         frame:Show()
+    end
+end
+UI.ToggleMainWindow = Toggle -- used by the minimap button
+-- Opens the main window (if closed) on the given tab; used by the widget popup.
+function UI.OpenMainTab(tab, scrollKey)
+    if not frame:IsShown() then Toggle() end
+    SetTab(tab)
+    -- Scroll to the section (or group) on that tab, when it is there.
+    local target = scrollKey and UI.scrollTargets and UI.scrollTargets[scrollKey]
+    if target and UI.currentTab == tab and UI.scrollFrame then
+        UI.scrollFrame:SetVerticalScroll(math.max(0, target - 8))
     end
 end
 
@@ -2928,7 +2959,7 @@ SlashCmdList["RAIDASSIGNMENTS"] = function(msg)
     end
     msg = string.lower(RA.Trim(msg))
     local cmd, arg = msg:match("^(%S*)%s*(.-)$")
-    -- Only test, options, debug, log, peers, resetpos and help work outside a raid.
+    -- Only test, options, debug, log, peers, widget, minimap, resetpos and help work outside a raid.
     local needsRaid = (cmd == "channel" or cmd == "ms" or cmd == "sync" or cmd == "restore")
     if needsRaid and not RA.IsActive() then
         RA.Notice("RaidAssignments only works in raid groups: join a raid to use /ras " .. cmd .. ".")
@@ -3016,6 +3047,21 @@ SlashCmdList["RAIDASSIGNMENTS"] = function(msg)
             UI.BuildRows()
             RA.Notice("restored the assignments cleared when you last joined a raid.")
         end
+    elseif cmd == "widget" then
+        if arg == "on" or arg == "off" then
+            UI.SetWidgetEnabled(arg == "on")
+            RA.Notice("widget " .. (arg == "on" and "enabled." or "disabled (/ras widget on to bring it back)."))
+        elseif arg == "default" or arg == "guild" then
+            -- SetLogoSet rejects "guild" (with its own notice) when the guild
+            -- logo files are not present.
+            if UI.SetLogoSet and UI.SetLogoSet(arg) then
+                RA.Notice("widget uses the " .. arg .. " logo (same choice as the minimap button).")
+            end
+        else
+            UI.ShowWidgetWindow()
+        end
+    elseif cmd == "minimap" then
+        UI.MinimapCommand(arg)
     elseif cmd == "loot" then
         if RA.LootTracker and RA.LootTracker.Command then RA.LootTracker.Command(arg) else RA.Notice("Loot Tracker module did not load (LootTracker.lua missing from the addon folder that is running, or it failed to load - check BugSack).") end
     elseif cmd == "resetpos" then
@@ -3024,7 +3070,7 @@ SlashCmdList["RAIDASSIGNMENTS"] = function(msg)
         frame:SetPoint("CENTER")
         RA.Notice("saved window positions cleared (other windows reset after /reload).")
     elseif cmd == "help" then
-        RA.Notice("/ras - open window; /ras options; /ras peers [list]; /ras test; /ras sync; /ras ms; /ras debug [on|off|echo]; /ras log [clear]; /ras channel [raid|rw]; /ras loot [N|on|off|clear]; /ras resetpos; /ras restore")
+        RA.Notice("/ras - open window; /ras options; /ras peers [list]; /ras test; /ras sync; /ras ms; /ras debug [on|off|echo]; /ras log [clear]; /ras channel [raid|rw]; /ras loot [N|on|off|clear]; /ras widget [on|off|default|guild]; /ras minimap [dark|light|default|guild]; /ras resetpos; /ras restore")
     else
         Toggle()
         RA.Notice(frame:IsShown() and "window opened." or "window closed.")
@@ -3057,7 +3103,7 @@ local function SyncGroupStateNow(announceJoin)
     if MS.Refresh then MS.Refresh() end
     if UI.pugPanel and UI.pugPanel.lcUpdate then UI.pugPanel.lcUpdate() end
     if frame:IsShown() then
-        RA.ApplySolidBlackWindow(frame, "DIALOG")
+        ApplyMainBorder()
         UI.BuildRows()
     end
     if UI.RefreshPeersWindow then UI.RefreshPeersWindow() end
@@ -3161,29 +3207,11 @@ events:RegisterEvent("CHAT_MSG_RAID")
 events:RegisterEvent("CHAT_MSG_RAID_LEADER")
 events:RegisterEvent("PLAYER_DIFFICULTY_CHANGED")
 events:RegisterEvent("ZONE_CHANGED_NEW_AREA")
--- Addon messages that arrive during combat are kept (in order) and handled
--- after combat. Only this addon's prefix is kept; other addons' traffic (boss
--- mods etc.) is ignored before any work is done.
-local MAX_HELD_INBOUND = 400
-local heldInbound = {}
-local heldInboundDropped = false
-
-local function ReplayInbound()
-    local list = heldInbound
-    heldInbound = {}
-    local dropped = heldInboundDropped
-    heldInboundDropped = false
-    UpdateGroupMembership() -- process a join before exchanging any data
-    for _, m in ipairs(list) do
-        local ok, err = pcall(Sync.HandleAddonMessage, m[1], m[2], m[3], m[4])
-        if not ok then RA.Log("ERROR", "held addon message failed: %s", tostring(err)) end
-    end
-    if dropped then
-        -- Too much arrived during combat to keep; ask for a fresh copy instead.
-        RA.Log("WARN", "addon messages dropped during combat; requesting a fresh sync")
-        if Sync.GetAddonMessageChannel() then Sync.Send("REQ_SYNC") end
-    end
-end
+-- Addon messages are handled as they arrive, in combat too: parsing a line is
+-- cheap, and handling them in arrival order means a sync is never split or
+-- reordered by a fight. The expensive parts (applying a finished sync, UI
+-- rebuilds) are held until after combat inside Sync. Other addons' traffic
+-- (boss mods etc.) is ignored before any work is done.
 
 local OnEvent
 OnEvent = function(self, event, arg1, arg2, arg3, arg4)
@@ -3192,6 +3220,17 @@ OnEvent = function(self, event, arg1, arg2, arg3, arg4)
     if event == "ADDON_LOADED" and arg1 ~= ADDON then return end
     if event == "ADDON_LOADED" then
         RaidAssignmentsDB = RA.CopyDefaults(RA.defaults, RaidAssignmentsDB)
+        -- One-time: switch Debug on after upgrading, even if it was turned off.
+        -- It can be switched off again afterwards and stays off.
+        if not RaidAssignmentsDB.debugForcedOn then
+            RaidAssignmentsDB.debug = true
+            RaidAssignmentsDB.debugForcedOn = true
+        end
+        -- One-time: clear the debug log on upgrading, so tester logs start clean.
+        if not RaidAssignmentsDB.debugLogClearedV0917 then
+            RaidAssignmentsDB.debugLog = {}
+            RaidAssignmentsDB.debugLogClearedV0917 = true
+        end
         UI.currentTab = RaidAssignmentsDB.activeTab or "ICC"
         if UI.currentTab == "LK" then UI.currentTab = "ICC" end
         -- Test mode never persists: always start a session with it off and
@@ -3200,20 +3239,29 @@ OnEvent = function(self, event, arg1, arg2, arg3, arg4)
         RaidAssignmentsDB.testAssignments = nil
         RaidAssignmentsDB.testRosterTanks = nil
         if RaidAssignmentsDB.channel ~= "RW" then RaidAssignmentsDB.channel = "RAID" end
-        RA.ApplySolidBlackWindow(frame, "DIALOG")
+        ApplyMainBorder()
         RA.RestoreWindowPos(frame, "main")
         UI.UpdateTestButton()
         UI.UpdateDebugButton()
         if UpdateChannelButton then UpdateChannelButton() end
         UI.UpdateTitleIndicator()
         UI.UpdateHeaderStatus()
-        RA.Log("INFO", "loaded v%s, channel=%s", tostring(GetAddOnMetadata(ADDON, "Version")), RaidAssignmentsDB.channel)
+        -- Session header (NOTE, so it is kept even with Debug off): tells nights,
+        -- reloads and tester builds apart in a saved log.
+        RA.Log("NOTE", "=== session %s v%s char=%s channel=%s debug=%s ===", date("%Y-%m-%d %H:%M:%S"),
+            tostring(GetAddOnMetadata(ADDON, "Version")), tostring(UnitName("player")), RaidAssignmentsDB.channel,
+            RaidAssignmentsDB.debug and "on" or "off")
     elseif event == "PLAYER_ENTERING_WORLD" then
         -- Saved picks are never deleted here: announcements already skip
         -- players who are not in the group (RA.InRoster), so a login, reload
         -- or loading screen must not touch saved data. Just refresh once the
         -- roster has settled.
         UpdateGroupMembership() -- first PEW sets the baseline
+        if not RA.sessionGroupLogged then
+            RA.sessionGroupLogged = true
+            RA.Log("NOTE", "session group: raid members=%d, leader=%s", GetNumRaidMembers() or 0,
+                RA.PlayerIsRaidLeader and RA.PlayerIsRaidLeader() and "me" or "no")
+        end
         instRequestPending = true -- the leader's INST may have been lost on the loading screen
         rosterSettleDelay = 2
         rosterSettleFrame:Show()
@@ -3235,22 +3283,9 @@ OnEvent = function(self, event, arg1, arg2, arg3, arg4)
         end
     elseif event == "CHAT_MSG_ADDON" then
         if arg1 ~= Sync.PREFIX then return end -- not ours: no work at all
-        if RA.InCombat() then
-            -- MS list traffic is handled right away so MS changes show up
-            -- during a fight; everything else waits for combat to end.
-            if Sync.IsMSLine(arg2) then
-                Sync.HandleAddonMessage(arg1, arg2, arg3, arg4)
-                return
-            end
-            if #heldInbound < MAX_HELD_INBOUND then
-                heldInbound[#heldInbound + 1] = { arg1, arg2, arg3, arg4 }
-            else
-                heldInboundDropped = true
-            end
-            RA.RunAfterCombat("inbound", ReplayInbound, 20)
-            return
-        end
-        UpdateGroupMembership() -- process a join before exchanging any data
+        -- Group changes during combat are handled by the after-combat roster
+        -- refresh; outside combat, process a join before exchanging any data.
+        if not RA.InCombat() then UpdateGroupMembership() end
         Sync.HandleAddonMessage(arg1, arg2, arg3, arg4)
     elseif event == "CHAT_MSG_RAID" or event == "CHAT_MSG_RAID_LEADER" then
         -- arg1 = message, arg2 = sender

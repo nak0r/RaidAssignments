@@ -45,10 +45,14 @@ RA.defaults = {
     msFinal = { accepted = false, list = {} },
     channel = "RAID",   -- "RAID" (/raid) or "RW" (/rw raid warning)
     debug = true,
+    debugForcedOn = false, -- one-time update: Debug is switched ON once after upgrading (v0.9.17-synctest), so tester logs are complete
+    debugLogClearedV0917 = false, -- one-time update: the debug log is cleared once on upgrading to v0.9.17-synctest
     debugEcho = false,  -- also echo every debug line to the chat frame
     debugLog = {},
     windowPos = {},
     wasInGroup = false, -- in a group when last logged out (tells a relog from a new group)     -- saved window positions: [key] = { point, relPoint, x, y }
+    widget = { show = true, style = "dark", scale = 1, locked = false, raidOnly = true, hideInCombat = false, hover = "glow", color = { r = 1, g = 0.1, b = 0.1 }, logoSet = "default", logoMode = "default", logoColor = { r = 0.937, g = 0.067, b = 0.094 }, borderMode = "logo", borderColor = { r = 0.65, g = 0.55, b = 0.32 } }, -- on-screen logo (Widget.lua); logoSet "default" (crown) or "guild" (SoulShatter); borderMode "logo"/"class"/"custom" + borderColor = window border colour; position in windowPos.widget
+    minimap = { angle = 220, hide = false, style = "dark" }, -- minimap button (MinimapButton.lua)
     pallyPowerAutoSync = false, -- automatically push Paladin Buffs to PallyPower on change
 }
 
@@ -114,7 +118,7 @@ end
 
 -- Debug logging: lines are kept in RaidAssignmentsDB.debugLog (ring buffer,
 -- saved between sessions) while Debug is ON. Errors are always recorded.
-RA.MAX_LOG_LINES = 300
+RA.MAX_LOG_LINES = 2000
 RA.logHook = nil -- set by the log window so it can refresh live
 
 -- The debug log, newest line first. Logs saved by v0.9.14 and earlier were
@@ -130,6 +134,30 @@ function RA.GetDebugLog()
     return db.debugLog
 end
 
+-- Make room for one more line. DEBUG lines go first (oldest first), so WARN,
+-- NOTE, ERROR and INFO lines survive a long night; if the log holds nothing
+-- but important lines, the oldest line goes.
+local function EvictOne(log)
+    for i = #log, 1, -1 do
+        if log[i]:find(" [DEBUG] ", 9, true) then
+            table.remove(log, i)
+            return
+        end
+    end
+    table.remove(log)
+end
+
+-- Split a stored line into its first time, its body (" [LEVEL] message", no
+-- count) and its repeat count. Works on lines from earlier sessions too.
+local function SplitLogLine(line)
+    local idx = line:find(" [", 9, true)
+    if not idx then return nil end
+    local first, body = line:sub(1, 8), line:sub(idx)
+    local base, n = body:match("^(.-) %(x(%d+)%)$")
+    if base then return first, base, tonumber(n) end
+    return first, body, 1
+end
+
 function RA.Log(level, fmt, ...)
     local db = RaidAssignmentsDB
     if not db then return end
@@ -140,23 +168,34 @@ function RA.Log(level, fmt, ...)
     local args = {}
     for i = 1, select("#", ...) do args[i] = tostring((select(i, ...))) end
     local ok, msg = pcall(string.format, fmt, unpack(args))
-    if not ok then msg = tostring(fmt) end
+    if not ok then
+        -- Keep the arguments: a bad format string must not hide what happened.
+        msg = tostring(fmt) .. " | " .. table.concat(args, ", ")
+    end
     local stamp = date("%H:%M:%S")
     local body = " [" .. level .. "] " .. msg
     local line = stamp .. body
     local log = RA.GetDebugLog()
+    -- The day changed since the last line: say so (lines only carry a time).
+    local today = date("%Y-%m-%d")
+    if db.logLastDate ~= today then
+        db.logLastDate = today
+        table.insert(log, 1, stamp .. " [NOTE] date: " .. today)
+    end
     -- Newest line first. The same message again right away (e.g. one event
     -- redrawing the window several times) updates the newest line with a
-    -- count instead of adding a new one.
-    if RA.logLastBody == body and log[1] and log[1]:sub(9, 8 + #body) == body then
-        RA.logRepeat = (RA.logRepeat or 1) + 1
-        line = stamp .. body .. " (x" .. RA.logRepeat .. ")"
+    -- count and the first-last time instead of adding a new one. It compares
+    -- with the stored top line, so it also works right after a /reload.
+    local first, topBody, n
+    if log[1] then first, topBody, n = SplitLogLine(log[1]) end
+    if first and topBody == body then
+        n = n + 1
+        line = first .. (stamp ~= first and ("-" .. stamp) or "") .. body .. " (x" .. n .. ")"
         log[1] = line
     else
-        RA.logLastBody, RA.logRepeat = body, 1
         table.insert(log, 1, line)
-        while #log > RA.MAX_LOG_LINES do table.remove(log) end
     end
+    while #log > RA.MAX_LOG_LINES do EvictOne(log) end
     if level == "ERROR" or (db.debug and db.debugEcho) then
         DEFAULT_CHAT_FRAME:AddMessage("|cff888888RA debug:|r " .. line)
     end
@@ -217,19 +256,63 @@ function RA.ProtectFromElvUISkin(targetFrame)
     targetFrame.SetBackdrop = function() end
 end
 
-function RA.ApplySolidBlackWindow(targetFrame, strata)
+-- Every window styled through here gets a border in the configured window
+-- border colour (BorderColor below, resolved at call time so load order
+-- does not matter; gold until Hover.lua has loaded). A window may still pass
+-- its own colour (br, bg, bb); either way the locked border textures are
+-- recoloured to match on creation and on every later call. Styled windows
+-- are registered so RefreshAllWindowBorders can recolour them all at once
+-- when the logo colour changes.
+local borderWindows = {} -- [frame] = strata last applied
+
+-- Window border colour setting (Widget settings): "logo" (default) follows
+-- the selected logo colour, "class" uses the player's class colour and
+-- "custom" the picked borderColor. Falls back to the logo colour, then gold.
+local function BorderColor()
+    local s = RaidAssignmentsDB and RaidAssignmentsDB.widget
+    local mode = s and s.borderMode
+    if mode == "class" and RA.UI and RA.UI.PlayerClassColor then
+        return RA.UI.PlayerClassColor()
+    elseif mode == "custom" and s and type(s.borderColor) == "table" then
+        local r, g, b = tonumber(s.borderColor.r), tonumber(s.borderColor.g), tonumber(s.borderColor.b)
+        if r and g and b then return r, g, b end
+    end
+    if RA.UI and RA.UI.SelectedLogoColor then
+        local r, g, b = RA.UI.SelectedLogoColor(s and s.style)
+        if r then return r, g, b end
+    end
+    return 0.65, 0.55, 0.32
+end
+
+function RA.ApplySolidBlackWindow(targetFrame, strata, br, bgc, bb)
     RA.ProtectFromElvUISkin(targetFrame)
     if strata then
         targetFrame:SetFrameStrata(strata)
     end
+    borderWindows[targetFrame] = strata
+    -- Clean stacking: addon windows share the FULLSCREEN_DIALOG strata
+    -- (callers pass it) and raise on show/click, so the newest or clicked
+    -- window opens over the others instead of staying behind an earlier
+    -- one. TOOLTIP windows (the read-only popup, under the widget) are
+    -- excluded: the widget itself is TOOLTIP/toplevel and stays on top of
+    -- every FULLSCREEN_DIALOG window by strata alone.
+    if strata ~= "TOOLTIP" then
+        targetFrame:SetToplevel(true)
+        if not targetFrame._raStackHooked then
+            targetFrame._raStackHooked = true
+            targetFrame:HookScript("OnShow", function(self) self:Raise() end)
+            targetFrame:HookScript("OnMouseDown", function(self) self:Raise() end)
+        end
+    end
+    local r, g, b = tonumber(br), tonumber(bgc), tonumber(bb)
+    if not (r and g and b) then r, g, b = BorderColor() end
+    local borderColor = { r, g, b, 1 }
 
     if not targetFrame._solidBg then
         local bg = targetFrame:CreateTexture(nil, "BACKGROUND")
         bg:SetAllPoints(targetFrame)
         targetFrame._solidBg = bg
         LockTextureSolid(bg, 0, 0, 0, 1, "BACKGROUND")
-
-        local borderColor = { 0.65, 0.55, 0.32, 1 }
 
         local bTop = targetFrame:CreateTexture(nil, "BORDER")
         bTop:SetPoint("TOPLEFT", 2, -2)
@@ -258,10 +341,31 @@ function RA.ApplySolidBlackWindow(targetFrame, strata)
         bRight:SetWidth(2)
         bRight:SetTexture(unpack(borderColor))
         LockTextureSolid(bRight, borderColor[1], borderColor[2], borderColor[3], borderColor[4], "BORDER")
+
+        targetFrame._solidBorders = { bTop, bBottom, bLeft, bRight }
+    else
+        for _, tex in ipairs(targetFrame._solidBorders or {}) do
+            tex._raColor = { borderColor[1], borderColor[2], borderColor[3], 1 }
+            tex:SetTexture(unpack(borderColor))
+            tex:SetVertexColor(borderColor[1], borderColor[2], borderColor[3], 1)
+            tex:Show()
+        end
     end
 
     targetFrame._solidBg:SetAllPoints(targetFrame)
     targetFrame._solidBg:Show()
+end
+
+-- Recolours every styled window's border to the currently selected logo
+-- colour (called from UI.RefreshHover when the logo settings change).
+function RA.RefreshAllWindowBorders()
+    local frames = {}
+    for frame, strata in pairs(borderWindows) do
+        frames[#frames + 1] = { frame = frame, strata = strata }
+    end
+    for _, entry in ipairs(frames) do
+        RA.ApplySolidBlackWindow(entry.frame, entry.strata)
+    end
 end
 
 -- Apply a solid opaque black background + gold border to GameTooltip only

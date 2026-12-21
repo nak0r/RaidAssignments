@@ -15,6 +15,57 @@ All notable changes to RaidAssignments (WotLK 3.3.5a).
 ### Changed
 - **Loot Changer boss detection:** the boss scan also runs in any raid while the Loot Tracker is on. Loot swaps still only happen inside the Loot Changer's own raid filter.
 
+## v0.9.17-synctest
+Test build for the sync fixes (local only until raid logs confirm them). Built on `0.9.16-widgettest-default`.
+
+### Changed
+- **Popout close button hidden:** on first placement the popout sits so the logo covers its close X. Drag it to reach the X.
+- **Widget starts in the middle of the screen:** on first start, and after Reset, the logo is centred (it was 150 px below centre). Drag it anywhere; the spot is saved.
+- **Popout size:** 272 px wide and 353 px tall on every tab, so it no longer resizes when you switch tabs.
+- **Popout opens beside the logo:** the first placement puts it up and to the left of the logo centre. Dragging it still saves the spot.
+- **Post tab order:** Paladin Buffs first, then the general spells, Post General Assignments, then ICC and RS sections. Hover a button for the chat lines it will post.
+- **Raid tab layout:** the target of an assignment sits directly under its assignee. Lines and the Assistants and Loot rules lines that are too long break after their label, with the rest indented. Encounter names are gold.
+- **Syncs are handled during combat:** the combat lockdown on addon messages is gone. Every sync message is read as it arrives, in combat too, so a sync that arrives right after a pull is no longer split or lost. Only the final step is held: a finished sync received in combat is applied 2 seconds after combat ends (once, in order). Sends also keep going in combat, so the tail of a sync sent just before a pull is no longer held back. Screen refreshes still wait until after combat.
+- **Sync watchdog:** with messages no longer held, the 15 second "never finished" timer no longer runs into combat.
+- **Debug on by default:** Debug is switched on once on upgrade (saved flag `debugForcedOn`); after that your own setting is kept.
+- **Minimap button clicks match the widget:** left-click opens the assignments popup in a raid/test mode (main window outside a raid), middle-click opens/closes the main window, right-click opens Widget settings (was Options). The tooltip lists all three. The popup is shared with the widget: the first time it pops out of whichever button opened it, then opens at its remembered spot.
+- **Debug log size:** the log holds 2000 lines (was 300). When full, DEBUG lines are dropped first, oldest first, so WARN, NOTE and ERROR lines last through a long night. The log window redraws at most 4 times a second.
+- **Log cleared once on upgrade:** the debug log is emptied the first time 0.9.17-synctest loads, so tester logs start clean. It is not cleared again after that.
+
+### Fixed
+- **Popout tooltips** draw above the popout instead of behind it.
+- **Popout heading** reads "Raid assignments — ICC" (was the full instance name).
+- **Edits made in combat overwritten:** an edit held until combat ends was no longer treated as unsent, so a sync that arrived in the same fight (for example from an assistant on an older version) replaced it and the edit was lost. A held edit now keeps the "unsent local edit takes precedence" rule until it is sent.
+- **Widget popup missing general assignments:** Aura Mastery (with its type), Divine Sacrifice, Innervate and Focus Magic never appeared in the popup. They now show on the Assignments tab (yours only) and in a new General assignments section on the Raid tab, in any raid.
+- **Widget popup listing you as a tank:** the Assignments tab no longer shows your Main Tank / Off Tank role; tanks are shown on the Raid tab only.
+- **Leader's edits ignored after a relog:** a relog or reload restarted the leader's revision at 0 while the raid kept the higher one, so the leader's next edits were ignored as older by everyone else. Edits are now numbered above the highest revision other addon users have announced.
+- **Old clients overwriting newer assignments:** a sync with no revision (from a v0.9.13 or older client) is ignored once you have a revisioned state, with the log line "legacy sync without revision ignored (already at rev N)".
+- **Repeat lines after /reload:** repeated log lines now merge with the saved top line and show a time range, e.g. `23:00:01-23:00:09 [DEBUG] BuildRows tab=GEN (x5)`.
+- **Log format errors:** a log message whose format fails now keeps its arguments instead of losing them.
+
+### New
+- **Popout buttons:** Post (the Post tab), Pug Tools (opens the main window on the Pug Tools tab), MS Changes (the main spec list, for everyone) and OF (runs `/of`, shown when the OnlyFlasks addon is loaded). Post, Pug Tools and OF are for raid leaders and assistants.
+- **Right-click on a Post button:** opens that assignment's section in the main window and scrolls to it. The popout stays open.
+- **Session lines in the log:** each login or reload writes `=== session <date time> v<version> char=<name> channel=<channel> debug=<on/off> ===` (kept even with Debug off), the first zone-in logs raid size and leader, and a `date:` line marks a new day.
+- **Sync tracing:** every sync start and end is logged with sender, seq, revision, line count, whether it was in combat and a `t=` uptime stamp (orders lines within one client only). A start that replaces an unfinished sync is noted, an end with no matching start is a WARN, and the "pushed full sync" line names the sender.
+
+## v0.9.16-widgettest-default
+Built on `0.9.16`: an on-screen logo widget and minimap button with a shared Widget settings window. Settings are local (not synced) and saved.
+
+### New
+- **On-screen widget:** draggable logo, shown by default with position/scale saved. Left-click opens the assignments popup in a raid/test mode (main window outside a raid), middle-click opens/closes the main window, right-click opens Widget settings, drag moves it (unless locked). The popup is tabbed: Assignments shows only your assignments (your blessings and current-raid lines), Raid shows leader/assistants (when there are any)/loot mode and rules on top and the current raid's assignments below when ICC/RS is detected — popping out of the widget the first time, then remembering its last location and tab (draggable by the title strip), with a border in the configured window border colour (Widget settings: Logo/Class/Custom for every addon window) and a small **MS Changes** button for the current main spec list. Addon windows now stack cleanly over each other (newest/clicked on top), and the widget stays on top of them all.
+- **Minimap button:** same logo on the minimap edge (round or square maps), shown by default independently of the widget; drag around the edge to move it (angle saved). Left-click opens/closes the main window, right-click opens Options.
+- **Widget settings** (**Options > Widget** or `/ras widget`): tabbed Widget/Colours (remembered, window resizes per tab). Widget tab: Enable widget, Lock position, Only show in raids (default on; test mode does not count), Hide in combat, Show minimap button; logo set with dark/light Style previews; Scale 50%–200%. Colours tab: Logo, Glow and Window border colours and Hover effect. Reset (on, unlocked, 100%, centred; keeps style/logo/colours) on both tabs. Window position saved, Escape closes.
+- **Logo choice:** Default crown (frost-blue ring, no dark/light variant, so Style is greyed out) or Guild SoulShatter (dark/light). Shared by widget and minimap button; existing users start on Default. If guild files are missing (`img\guild\`), Guild is disabled and falls back to Default until they are restored and the UI is reloaded (saved choice kept).
+- **Hover & colours:** Glow, Brighten, Grow + glow or None. Logo colour and Glow colour are each Default (original image / set accent: crown frost blue, guild SoulShatter red), Class, or Custom (colour picker). Both buttons share logo set/hover/colours but keep their own dark/light style.
+- **Animations & intro:** crown takeover, or guild Streak / Neon write-on / Ember ignite. One plays when the widget first appears after login/reload (loading screens can't swallow it) and when a logo set is picked (guild: random each time); the Widget settings Test showcases them.
+- **Widget Test:** showcases class colours, hover effects, then the selected set's animations. Shows the widget even if disabled/outside a raid, saves nothing, and ends on Stop or entering combat.
+- **Slash commands:** `/ras widget [on|off|default|guild]` and `/ras minimap [dark|light|default|guild]` (no argument opens the Widget window / toggles the button); both work outside a raid.
+
+### Changed
+- **Crown animation rebuilt:** from the new eyes-fade GIF — full image holds, everything except the eyes fades to black, the eyes glow, then fade out and the static logo crossfades back. Previous atlases kept in `img\crown-new\superseded-part1\`.
+- **Version:** TOC is now `0.9.16-widgettest-default` and loads `Hover.lua`, `Notify.lua`, `MinimapButton.lua`, `Widget.lua` and `WidgetTest.lua`.
+
 ## v0.9.16
 ### Changed
 - **MS spec detection:** new default aliases: `bdk` (Blood Tank), `fdk` (Frost DK), `arp` (Arp Ret), `retri` (Retribution), `disco` (Discipline), and `tank` for Blood Tank, Feral Tank, Protection Paladin and Protection Warrior (each class gets its own tank spec). `sin` no longer matches Assassination. Existing spec lists get these changes once, automatically; your own aliases are kept and specs you deleted are not brought back. No need to click **Reset Defaults**.
