@@ -372,6 +372,10 @@ local function OnBossEnded(killed)
     for name in pairs(state.fought) do names[#names + 1] = name end
     table.sort(names)
     local allowed = state.allowed
+    local alive = {}
+    for _, name in pairs(state.alive) do alive[#alive + 1] = name end
+    RA.Log("INFO", "loot changer: boss units tracked: %s; not seen dying: %s", table.concat(names, ", "),
+        #alive > 0 and table.concat(alive, ", ") or "none")
     state.boss = false
     state.waitEnd = false
     state.alive = {}
