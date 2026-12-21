@@ -886,6 +886,7 @@ local function DropLine(rec, showBoss, showTime)
     local who = {}
     for _, w in ipairs(rec.winners) do
         who[#who + 1] = ColorName(w.name, w.class or ClassOf(w.name)) .. (w.qty > 1 and (" x" .. w.qty) or "")
+            .. (RA.DKP and RA.DKP.WinnerSuffix(w.name) or "")
     end
     local recipients = #who > 0 and table.concat(who, ", ")
         or (rec.passed and "|cffff3333everyone passed|r" or "|cff888888not awarded yet|r")

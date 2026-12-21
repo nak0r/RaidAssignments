@@ -42,6 +42,24 @@ RA.defaults = {
         enabled = true,
         drops = {},     -- newest last; see LootTracker.lua
     },
+    dkp = {             -- DKP system (replaces QDKP, compatible with it); see DKP.lua
+        enabled = true,
+        source = "auto",       -- auto (QDKP if loaded, else own) | qdkp | own
+        noteType = "officer",  -- guild note that holds the DKP: officer | public
+        showInLoot = true,     -- show a winner's DKP in the Loot Tracker
+        answerQueries = false, -- raid leader whispers DKP to anyone who says !dkp in raid chat
+        announce = true,       -- announce awards / zerosum / decay in raid chat
+        sync = true,           -- share the log and externals with other officers in the raid
+        syncMaxRank = 2,       -- guild rank index (0 = guild master) allowed to send DKP data
+        offlinePct = 0,        -- % of a raid award offline members get
+        zonePct = 100,         -- % for members outside the raid leader's zone
+        standbyPct = 100,      -- % for standby members
+        externals = {},        -- [name] = { total, spent, hours, class, ver }
+        standby = {},          -- [name] = true
+        log = {},              -- { id, t, by, name, g, s, kind, reason, group, undone }
+        bossAwards = { enabled = false, default = 0, bosses = {} },
+        bid = { seconds = 30, minBid = 1, mode = "highest", autoCharge = false, allowOver = false },
+    },
     msFinal = { accepted = false, list = {} },
     channel = "RAID",   -- "RAID" (/raid) or "RW" (/rw raid warning)
     debug = true,

@@ -3,7 +3,7 @@
 ## Notes: Standalone raid assignment manager for ICC (including Lich King) / Ruby Sanctum.
 ## Author: RaidAssignments
 ## Version: 0.9.17-synctest-loot
-## OptionalDeps: PallyPower
+## OptionalDeps: PallyPower, QDKP_V2
 ## SavedVariables: RaidAssignmentsDB
 
 Core.lua
@@ -11,6 +11,13 @@ Sync.lua
 MainSpec.lua
 LootChanger.lua
 LootTracker.lua
+DKP.lua
+DKPSync.lua
+DKPBid.lua
+DKPUI.lua
+DKPManager.lua
+DKPBidUI.lua
+DKPWindow.lua
 PallyPower.lua
 Windows.lua
 RaidAssignments.lua

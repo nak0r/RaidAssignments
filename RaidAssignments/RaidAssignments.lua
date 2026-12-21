@@ -1520,6 +1520,10 @@ do
     ltNote:SetText("Loot dropped by boss kills and who received it, per encounter. Recorded on this computer only, not synced.")
     local ltOpen = RA.MakeButton(pugPanel, "Open Loot Tracker", 160, 24, function() RA.LootTracker.ShowWindow() end)
     ltOpen:SetPoint("TOPLEFT", 36, ltY - 48)
+    local dkpOpen = RA.MakeButton(pugPanel, "Open DKP", 110, 24, function()
+        if RA.DKP then RA.DKP.ShowWindow() else RA.Notice("DKP module did not load (DKP.lua missing or failed - check BugSack).") end
+    end)
+    dkpOpen:SetPoint("LEFT", ltOpen, "RIGHT", 10, 0)
 
     pugPanel.lcUpdate = function()
         local c = LCfg()
@@ -3018,13 +3022,15 @@ SlashCmdList["RAIDASSIGNMENTS"] = function(msg)
         end
     elseif cmd == "loot" then
         if RA.LootTracker and RA.LootTracker.Command then RA.LootTracker.Command(arg) else RA.Notice("Loot Tracker module did not load (LootTracker.lua missing from the addon folder that is running, or it failed to load - check BugSack).") end
+    elseif cmd == "dkp" then
+        if RA.DKP and RA.DKP.Command then RA.DKP.Command(arg) else RA.Notice("DKP module did not load (DKP.lua missing from the addon folder that is running, or it failed to load - check BugSack).") end
     elseif cmd == "resetpos" then
         RaidAssignmentsDB.windowPos = {}
         frame:ClearAllPoints()
         frame:SetPoint("CENTER")
         RA.Notice("saved window positions cleared (other windows reset after /reload).")
     elseif cmd == "help" then
-        RA.Notice("/ras - open window; /ras options; /ras peers [list]; /ras test; /ras sync; /ras ms; /ras debug [on|off|echo]; /ras log [clear]; /ras channel [raid|rw]; /ras loot [N|on|off|clear]; /ras resetpos; /ras restore")
+        RA.Notice("/ras - open window; /ras options; /ras peers [list]; /ras test; /ras sync; /ras ms; /ras debug [on|off|echo]; /ras log [clear]; /ras channel [raid|rw]; /ras loot [N|on|off|clear]; /ras dkp [player|post|charge|award|raid|zerosum|decay|undo|alt|ext|standby|boss|bid|status]; /ras resetpos; /ras restore")
     else
         Toggle()
         RA.Notice(frame:IsShown() and "window opened." or "window closed.")
