@@ -359,6 +359,18 @@ local function Award(itemId, link, qty, receiver, kind)
     -- A chat line cannot say where an item came from (trash, another boss), so it only
     -- names the recipient of a drop seen on a corpse, chest or roll frame.
     local rec = FindRecord(itemId)
+    if not rec and KillIsRecent(lastKill) then
+        -- This client never saw the loot window (another player is the master looter and
+        -- nobody shared it). An epic that binds on pickup, handed out right after a boss
+        -- kill, is a boss drop; trash loot and BoE items stay out.
+        local quality = select(3, GetItemInfo(itemId))
+        if quality and quality >= 4 and not Ignored(itemId, link, false) then
+            rec = Note(lastKill, itemId, link, qty)
+            if rec then
+                RA.Log("INFO", "loot tracker: %s filed under %s from the loot line (loot window not seen)", rec.link or tostring(itemId), rec.boss)
+            end
+        end
+    end
     if not rec then return end
     local given = qty
     for _, w in ipairs(rec.winners) do given = given + w.qty end
