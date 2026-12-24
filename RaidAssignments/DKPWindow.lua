@@ -146,7 +146,7 @@ local function RefreshRoster()
     else
         W.toggleAll:Hide()
     end
-    W.status:SetText(DKP.Mode() == "qdkp" and "QDKP is loaded: DKP are read from and written through QDKP."
+    W.status:SetText(DKP.Mode() == "qdkp" and "QDKP is loaded: DKP go through QDKP (standby and sessions are QDKP's)."
         or (not DKP.GuildReady() and "Guild roster not read yet (press Refresh in the manager)." or ""))
 
     -- side panel

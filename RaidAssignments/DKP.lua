@@ -54,9 +54,12 @@ local alts = {}         -- [alt] = main, from the notes
 local guildReady = false
 local rosterAt = -1000
 
+-- The main's name from an alt's note: the first word, as QDKP reads it ("Mainname healer"
+-- works too). Callers still check that the word is a guild member; a word with digits or
+-- punctuation ("Net:120") is never a name.
 local function ParseAltNote(text)
-    local word = text and text:match("^%s*(%a+)%s*$")
-    if not word then return nil end
+    local word = text and text:match("^%s*(%S+)")
+    if not word or word:find("[%d%p]") then return nil end
     return Cap(word)
 end
 
@@ -212,6 +215,66 @@ local function FromQDKP(name)
     return { net = Num(net), total = Num(total), spent = Num(spent), source = "qdkp", main = main }
 end
 
+-- QDKP helpers. QDKP's functions return nothing, so success is checked by comparing net
+-- DKP before and after. QDKP changes its own copy first and writes the notes only on an
+-- upload, which it does by itself for some operations (its QDKP2_SENDTRIG_* options).
+
+local function QDKPNet(name)
+    local ok, v = pcall(QDKP2_GetNet, name)
+    return ok and Num(v) or 0
+end
+
+local function QDKPMain(name)
+    if type(QDKP2_GetMain) == "function" then
+        local ok, m = pcall(QDKP2_GetMain, name)
+        if ok and m then return m end
+    end
+    return name
+end
+
+-- Sum of the net DKP behind a list of names, each main counted once.
+local function QDKPNetSum(names)
+    local sum, seen = 0, {}
+    for _, n in ipairs(names) do
+        local main = QDKPMain(n)
+        if not seen[main] then seen[main] = true; sum = sum + QDKPNet(main) end
+    end
+    return sum
+end
+
+local function QDKPUpload(alreadyDone)
+    if alreadyDone or type(QDKP2_UploadAll) ~= "function" then return end
+    local ok, err = pcall(QDKP2_UploadAll)
+    if not ok then RA.Notice("DKP: QDKP could not upload to the guild notes: " .. tostring(err)) end
+end
+
+local function QDKPSessionOpen()
+    return type(QDKP2_IsManagingSession) == "function" and QDKP2_IsManagingSession() and true or false
+end
+
+-- Raid awards and zerosums need a running QDKP session while in a raid.
+local function QDKPCanRaidAward()
+    if type(QDKP2_ManagementMode) == "function" and not QDKP2_ManagementMode() then
+        return false, "QDKP only gives raid awards and zerosums during a QDKP session while in a raid. Start a session in QDKP first"
+    end
+    return true
+end
+
+-- The players QDKP counts as the raid (its raid list includes its standby).
+local function QDKPRaidNames()
+    local list = {}
+    if type(QDKP2raid) == "table" then
+        for _, n in ipairs(QDKP2raid) do list[#list + 1] = n end
+    end
+    if #list == 0 then
+        for i = 1, (GetNumRaidMembers() or 0) do
+            local n = GetRaidRosterInfo(i)
+            if n then list[#list + 1] = RA.StripRealm(n) end
+        end
+    end
+    return list
+end
+
 -- Reading ---------------------------------------------------------------------------------------
 
 local function MainOf(name) return alts[name] or name end
@@ -248,12 +311,27 @@ function DKP.Get(name)
     return FromOwn(name)
 end
 
+-- Who changes one player's DKP: "qdkp" when QDKP knows the player, "own" otherwise.
+-- With QDKP loaded, only this addon's own externals are handled here; a guild member
+-- QDKP does not list (it hides some ranks and low levels) is refused instead of having
+-- the note written behind QDKP's back. Returns route or nil, reason.
+local function Route(name)
+    if DKP.Mode() ~= "qdkp" then return "own" end
+    if FromQDKP(name) then return "qdkp" end
+    local db = Db()
+    if db and db.externals[name] and not guild[MainOf(name)] then return "own" end
+    return nil, name .. " is not in QDKP's roster (QDKP may hide their rank or level), so RaidAssignments will not write their note behind QDKP's back"
+end
+
 local SOURCE_LABELS = { qdkp = "QDKP", notes = "guild notes", external = "external" }
 DKP.SOURCE_LABELS = SOURCE_LABELS
 
 function DKP.ModeText()
     local db = Db()
-    if DKP.Mode() == "qdkp" then return "QDKP (RaidAssignments defers to it)" end
+    if DKP.Mode() == "qdkp" then
+        return "QDKP (RaidAssignments defers to it; standby, alts and sessions come from QDKP"
+            .. (QDKPSessionOpen() and ", session running)" or ", no session running - raid awards need one)")
+    end
     local t = "own (" .. ((db and db.noteType == "public") and "public" or "officer") .. " notes)"
     if not guildReady then t = t .. " - guild roster not read yet" end
     return t
@@ -378,9 +456,17 @@ function DKP.Charge(name, amount, reason, kind, roll)
     name = RA.StripRealm(name or "")
     amount = Check(name, amount)
     if not amount or not Writable(name) then return false end
-    if DKP.Mode() == "qdkp" and FromQDKP(name) then
+    local route, whyNot = Route(name)
+    if not route then RA.Notice("DKP: " .. whyNot .. ".") return false end
+    if route == "qdkp" then
+        local before = QDKPNet(name)
         local ok, err = pcall(QDKP2_PayLoot, name, amount, reason or "RaidAssignments")
         if not ok then RA.Notice("DKP: QDKP refused the charge: " .. tostring(err)) return false end
+        if QDKPNet(name) == before then
+            RA.Notice("DKP: QDKP did not apply the charge (see QDKP's messages, e.g. its minimum net DKP limit).")
+            return false
+        end
+        QDKPUpload(QDKP2_SENDTRIG_CHARGE)
     else
         local ok, why = Change(kind or "charge", name, 0, amount, reason, nil, roll)
         if not ok then RA.Notice("DKP: " .. tostring(why)) return false end
@@ -395,10 +481,18 @@ function DKP.Award(name, amount, reason)
     name = RA.StripRealm(name or "")
     amount = Check(name, amount)
     if not amount or not Writable(name) then return false end
-    if DKP.Mode() == "qdkp" and FromQDKP(name) then
+    local route, whyNot = Route(name)
+    if not route then RA.Notice("DKP: " .. whyNot .. ".") return false end
+    if route == "qdkp" then
         if type(QDKP2_PlayerGains) ~= "function" then RA.Notice("DKP: this QDKP has no QDKP2_PlayerGains.") return false end
+        local before = QDKPNet(name)
         local ok, err = pcall(QDKP2_PlayerGains, name, amount, reason or "RaidAssignments")
         if not ok then RA.Notice("DKP: QDKP refused the award: " .. tostring(err)) return false end
+        if QDKPNet(name) == before then
+            RA.Notice("DKP: QDKP did not apply the award (see QDKP's messages, e.g. its maximum net DKP limit).")
+            return false
+        end
+        QDKPUpload(QDKP2_SENDTRIG_MODIFY) -- QDKP leaves single awards unsent by default
     else
         local ok, why = Change("award", name, amount, 0, reason)
         if not ok then RA.Notice("DKP: " .. tostring(why)) return false end
@@ -434,8 +528,18 @@ function DKP.RaidAward(amount, reason)
     if amount <= 0 then RA.Notice("DKP: raid award needs a positive amount.") return false end
     if not Writable() then return false end
     if DKP.Mode() == "qdkp" and type(QDKP2_RaidAward) == "function" then
+        local can, whyNot = QDKPCanRaidAward()
+        if not can then RA.Notice("DKP: " .. whyNot .. ".") return false end
+        local names = QDKPRaidNames()
+        local before = QDKPNetSum(names)
         local ok, err = pcall(QDKP2_RaidAward, amount, reason or "RaidAssignments")
         if not ok then RA.Notice("DKP: QDKP refused the raid award: " .. tostring(err)) return false end
+        if QDKPNetSum(names) == before then
+            RA.Notice("DKP: QDKP did not give the raid award to anyone (see QDKP's messages).")
+            return false
+        end
+        QDKPUpload(QDKP2_SENDTRIG_RAIDAWARD)
+        RA.Notice(("DKP: QDKP awarded %d DKP to the raid%s."):format(amount, reason and (", " .. reason) or ""))
         Announce(("%d DKP awarded to the raid%s."):format(amount, reason and (": " .. reason) or ""))
         DKP.RefreshWindow()
         return true
@@ -459,8 +563,26 @@ function DKP.Zerosum(giver, amount, reason)
     amount = Check(giver, amount)
     if not amount or not Writable() then return false end
     if DKP.Mode() == "qdkp" and type(QDKP2_RaidAward) == "function" then
+        local can, whyNot = QDKPCanRaidAward()
+        if not can then RA.Notice("DKP: " .. whyNot .. ".") return false end
+        if not FromQDKP(giver) then RA.Notice("DKP: " .. giver .. " is not in QDKP's roster.") return false end
+        if type(QDKP2log) == "table" and type(QDKP2_OngoingSession) == "function" then
+            local sess = QDKP2log[QDKP2_OngoingSession()]
+            if type(sess) == "table" and not sess[giver] then
+                RA.Notice("DKP: " .. giver .. " is not part of the running QDKP session, so QDKP will not take a zerosum from them.")
+                return false
+            end
+        end
+        local before = QDKPNet(giver)
         local ok, err = pcall(QDKP2_RaidAward, amount, reason, giver)
         if not ok then RA.Notice("DKP: QDKP refused the zerosum: " .. tostring(err)) return false end
+        if QDKPNet(giver) == before then
+            RA.Notice("DKP: QDKP did not apply the zerosum (see QDKP's messages).")
+            return false
+        end
+        QDKPUpload(QDKP2_SENDTRIG_ZS)
+        RA.Notice(("DKP: QDKP charged %s %d DKP and shared it with the raid."):format(giver, amount))
+        Announce(("%s paid %d DKP%s, shared among the raid."):format(giver, amount, reason and (" for " .. reason) or ""))
         DKP.RefreshWindow()
         return true
     end
@@ -490,9 +612,27 @@ function DKP.Decay(scope, perc)
     if not perc or perc <= 0 or perc > 100 then RA.Notice("DKP: decay needs a percentage from 1 to 100.") return false end
     if not Writable() then return false end
     if DKP.Mode() == "qdkp" and type(QDKP2_Decay) == "function" then
-        local list = scope
-        local ok, err = pcall(QDKP2_Decay, list, perc)
+        local names
+        if scope == "guild" then
+            if QDKPSessionOpen() then
+                RA.Notice("DKP: QDKP refuses a guild decay while a QDKP session is running. Close the session first.")
+                return false
+            end
+            names = type(QDKP2name) == "table" and QDKP2name or {}
+        else
+            names = QDKPRaidNames()
+            if #names == 0 then RA.Notice("DKP: QDKP has nobody in the raid to decay.") return false end
+        end
+        local before = QDKPNetSum(names)
+        local ok, err = pcall(QDKP2_Decay, scope, perc)
         if not ok then RA.Notice("DKP: QDKP refused the decay: " .. tostring(err)) return false end
+        if QDKPNetSum(names) == before then
+            RA.Notice("DKP: QDKP's decay changed nothing (nobody with positive net DKP?).")
+            return false
+        end
+        QDKPUpload(false) -- QDKP never sends a decay by itself
+        RA.Notice(("DKP: QDKP applied a %d%% %s decay and sent it to the guild notes."):format(perc, scope))
+        Announce(("%d%% DKP decay applied (%s)."):format(perc, scope))
         DKP.RefreshWindow()
         return true
     end
@@ -646,6 +786,9 @@ function DKP.SetStandby(name, on)
     end
     db.standby[name] = on and true or nil
     RA.Notice("DKP: " .. name .. (on and " is on standby." or " is no longer on standby."))
+    if DKP.Mode() == "qdkp" then
+        RA.Notice("DKP: note - while QDKP is loaded, raid awards use QDKP's own standby list, not this one.")
+    end
     DKP.RefreshWindow()
     return true
 end
