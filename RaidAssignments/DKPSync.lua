@@ -13,7 +13,7 @@
 --     else already covered the same thing.
 -- Messages (addon prefix RADKP, RAID channel, tab separated):
 --   L id age by name gain spend kind undone group reason     one log entry
---   E name total spent hours class ver                      one external
+--   E name total spent 0 class ver                          one external (the 0 is a retired field, kept for older clients)
 --   Q count digest                                          "who has more than this?"
 
 local ADDON, RA = ...
@@ -79,7 +79,7 @@ local function LogLine(e)
 end
 
 local function ExtLine(name, x)
-    return table.concat({ "E", name, x.total or 0, x.spent or 0, x.hours or 0, Clean(x.class, 12), x.ver or 1 }, "\t")
+    return table.concat({ "E", name, x.total or 0, x.spent or 0, 0, Clean(x.class, 12), x.ver or 1 }, "\t")
 end
 
 local function Transmit(line)
@@ -147,13 +147,13 @@ end
 
 local function MergeExternal(f)
     local name = Clean(f[2], 12)
-    local total, spent, hours, ver = tonumber(f[3]), tonumber(f[4]), tonumber(f[5]), tonumber(f[7])
-    if name == "" or name:find("[%d%p%s]") or not (total and spent and hours and ver) then return end
+    local total, spent, ver = tonumber(f[3]), tonumber(f[4]), tonumber(f[7])
+    if name == "" or name:find("[%d%p%s]") or not (total and spent and ver) then return end
     if math.abs(total) > 1e8 or math.abs(spent) > 1e8 or ver < 1 then return end
     if DKP.IsInGuild(name) then return end
     local mine = Db().externals[name]
     if mine and (mine.ver or 0) >= ver then return false end
-    Db().externals[name] = { total = total, spent = spent, hours = hours, class = f[6] ~= "" and f[6] or nil, ver = ver }
+    Db().externals[name] = { total = total, spent = spent, class = f[6] ~= "" and f[6] or nil, ver = ver }
     return true
 end
 

@@ -141,14 +141,13 @@ local function NoteNumber(text, keys)
     return nil
 end
 
--- net, total, spent, hours from one note, or nil when it holds no DKP. Same
+-- net, total, spent from one note, or nil when it holds no DKP. Same
 -- gap filling as QDKP's own parser.
 local function ParseNote(text)
     if not text or text == "" then return nil end
     local net = NoteNumber(text, { "Net", "DKP", "N" })
     local total = NoteNumber(text, { "Total", "Tot", "T", "G" })
     local spent = NoteNumber(text, { "Spent", "Spt", "S" })
-    local hours = NoteNumber(text, { "Hours", "Hrs", "H" }) or 0
     if not (net or total or spent) then return nil end
     if not total and not spent then total = net end
     if not net and not spent then net = total end
@@ -156,18 +155,28 @@ local function ParseNote(text)
     net = net or ((total or 0) - (spent or 0))
     spent = spent or ((total or 0) - net)
     total = total or (net + spent)
-    return net, total, spent, hours
+    return net, total, spent
 end
 DKP.ParseNote = ParseNote
 
--- "Net:120 Tot:300 Hrs:12", shortened to fit the 31 character note limit.
-local function MakeNote(net, total, hours, withHours)
+-- An hours value another tool (QDKP) keeps in the note, passed through untouched when we rewrite it.
+local function KeptHours(text)
+    if not text then return nil end
+    for _, key in ipairs({ "Hours", "Hrs", "H" }) do
+        local v = text:match("%f[%a]" .. key .. "%s*[:=]%s*(%d[%d%.]*)")
+        if v then return v end
+    end
+    return nil
+end
+
+-- "Net:120 Tot:300", shortened to fit the 31 character note limit.
+local function MakeNote(net, total, keptHours)
     net, total = Round(net), Round(total)
     local text = ("Net:%d Tot:%d"):format(net, total)
-    if withHours then text = text .. (" Hrs:%.1f"):format(hours) end
+    if keptHours then text = text .. " Hrs:" .. keptHours end
     if #text > NOTE_MAX then
         text = ("N:%d T:%d"):format(net, total)
-        if withHours then text = text .. (" H:%.1f"):format(hours) end
+        if keptHours then text = text .. " H:" .. keptHours end
     end
     if #text > NOTE_MAX then text = ("N:%d T:%d"):format(net, total) end
     return text:sub(1, NOTE_MAX)
@@ -191,9 +200,8 @@ end
 local function FromQDKP(name)
     local okIn, inGuild = pcall(QDKP2_IsInGuild, name)
     if not okIn or not inGuild then return nil end
-    local ok, net, total, spent, hours = pcall(function()
-        return QDKP2_GetNet(name), QDKP2_GetTotal(name), QDKP2_GetSpent(name),
-            type(QDKP2_GetHours) == "function" and QDKP2_GetHours(name) or 0
+    local ok, net, total, spent = pcall(function()
+        return QDKP2_GetNet(name), QDKP2_GetTotal(name), QDKP2_GetSpent(name)
     end)
     if not ok then return nil end
     local main
@@ -201,7 +209,7 @@ local function FromQDKP(name)
         local okM, m = pcall(QDKP2_GetMain, name)
         if okM and m and m ~= name then main = m end
     end
-    return { net = Num(net), total = Num(total), spent = Num(spent), hours = Num(hours), source = "qdkp", main = main }
+    return { net = Num(net), total = Num(total), spent = Num(spent), source = "qdkp", main = main }
 end
 
 -- Reading ---------------------------------------------------------------------------------------
@@ -215,21 +223,21 @@ local function FromOwn(name)
     local db = Db()
     if g then
         local own, other = NoteText(g, db)
-        local net, total, spent, hours = ParseNote(own)
-        if not net then net, total, spent, hours = ParseNote(other) end
+        local net, total, spent = ParseNote(own)
+        if not net then net, total, spent = ParseNote(other) end
         if not net then return nil end
-        return { net = net, total = total, spent = spent, hours = hours, source = "notes",
+        return { net = net, total = total, spent = spent, source = "notes",
             main = (main ~= name) and main or nil }
     end
     local e = db and db.externals[name]
     if e then
-        return { net = Num(e.total) - Num(e.spent), total = Num(e.total), spent = Num(e.spent), hours = Num(e.hours),
+        return { net = Num(e.total) - Num(e.spent), total = Num(e.total), spent = Num(e.spent),
             source = "external" }
     end
     return nil
 end
 
--- Standing of a player: { net, total, spent, hours, source, main } or nil if unknown.
+-- Standing of a player: { net, total, spent, source, main } or nil if unknown.
 function DKP.Get(name)
     if not name then return nil end
     name = RA.StripRealm(name)
@@ -298,9 +306,9 @@ end
 
 -- Writing (own mode) --------------------------------------------------------------------------------
 
--- Adds gain to total and spend to spent (hours optional) for a player; alts go to their main.
+-- Adds gain to total and spend to spent for a player; alts go to their main.
 -- Returns ok, newNet.
-local function Apply(name, gain, spend, hours)
+local function Apply(name, gain, spend)
     local db = Db()
     local main = MainOf(name)
     local g = guild[main]
@@ -308,14 +316,13 @@ local function Apply(name, gain, spend, hours)
         local ok, why = DKP.CanWrite(main)
         if not ok then return false, why end
         local own, other = NoteText(g, db)
-        local net, total, spent, h = ParseNote(own)
-        local hadHours = own and own:find("[Hh]") ~= nil and net ~= nil
-        if not net then net, total, spent, h = ParseNote(other); hadHours = other and other:find("[Hh]") ~= nil and net ~= nil end
-        if not net then net, total, spent, h = 0, 0, 0, 0; hadHours = false end
+        local net, total, spent = ParseNote(own)
+        local source = own
+        if not net then net, total, spent = ParseNote(other); source = other end
+        if not net then net, total, spent, source = 0, 0, 0, nil end
         total = total + gain
         spent = spent + spend
-        h = h + (hours or 0)
-        local text = MakeNote(total - spent, total, h, hadHours or (hours or 0) ~= 0)
+        local text = MakeNote(total - spent, total, KeptHours(source))
         local idx
         for i = 1, (GetNumGuildMembers(true) or 0) do
             if GetGuildRosterInfo(i) == main then idx = i break end
@@ -329,7 +336,6 @@ local function Apply(name, gain, spend, hours)
     if not e then return false, main .. " is not in the guild and not an external" end
     e.total = Num(e.total) + gain
     e.spent = Num(e.spent) + spend
-    e.hours = Num(e.hours) + (hours or 0)
     e.ver = Num(e.ver) + 1
     DKP.OnExternalChanged(main)
     return true, e.total - e.spent
@@ -344,7 +350,7 @@ DKP.Announce = Announce
 
 -- One change with its log entry. Used by every operation below.
 local function Change(kind, name, gain, spend, reason, group, roll)
-    local ok, res = Apply(name, gain, spend, 0)
+    local ok, res = Apply(name, gain, spend)
     if not ok then return false, res end
     AddLog(kind, MainOf(name), gain, spend, reason, group, roll)
     return true, res
@@ -547,39 +553,22 @@ function DKP.UndoGroup(group)
     return n > 0
 end
 
--- Sets a player's total / spent / hours directly (logged as "adjust"; hours are not logged).
-function DKP.SetValues(name, total, spent, hours)
+-- Sets a player's total / spent directly (logged as "adjust").
+function DKP.SetValues(name, total, spent)
     name = RA.StripRealm(name or "")
     if not Writable(name) then return false end
     if DKP.Mode() == "qdkp" then RA.Notice("DKP: edit values in QDKP while it is loaded.") return false end
     local r = FromOwn(name)
-    if not r then r = { total = 0, spent = 0, hours = 0 } end
-    total, spent, hours = Round(Num(total)), Round(Num(spent)), Num(hours)
-    local dg, ds, dh = total - r.total, spent - r.spent, hours - r.hours
-    if dg == 0 and ds == 0 and dh == 0 then return true end
-    local ok, why = Apply(name, dg, ds, dh)
+    if not r then r = { total = 0, spent = 0 } end
+    total, spent = Round(Num(total)), Round(Num(spent))
+    local dg, ds = total - r.total, spent - r.spent
+    if dg == 0 and ds == 0 then return true end
+    local ok, why = Apply(name, dg, ds)
     if not ok then RA.Notice("DKP: " .. tostring(why)) return false end
-    if dg ~= 0 or ds ~= 0 then AddLog("adjust", MainOf(name), dg, ds, "manual edit") end
-    RA.Notice(("DKP: %s set to total %d, spent %d, hours %.1f."):format(name, total, spent, hours))
+    AddLog("adjust", MainOf(name), dg, ds, "manual edit")
+    RA.Notice(("DKP: %s set to total %d, spent %d."):format(name, total, spent))
     DKP.RefreshWindow()
     return true
-end
-
--- DKP gained and spent in the last 7 days according to the log (own mode only).
-function DKP.Delta7(name)
-    local gained, spent = 0, 0
-    local cutoff = time() - 7 * 86400
-    local main = MainOf(name)
-    local log = Db().log
-    for i = #log, 1, -1 do
-        local e = log[i]
-        if e.t < cutoff then break end
-        if e.name == main and not e.undone then
-            gained = gained + math.max(0, e.g or 0)
-            spent = spent + math.max(0, e.s or 0)
-        end
-    end
-    return gained, spent
 end
 
 function DKP.DescribeEntry(e, short)
@@ -616,7 +605,7 @@ function DKP.ClearAlt(alt)
     local idx
     for i = 1, (GetNumGuildMembers(true) or 0) do if GetGuildRosterInfo(i) == alt then idx = i break end end
     if not idx then return false end
-    local text = MakeNote(0, 0, 0, false)
+    local text = MakeNote(0, 0)
     if Db().noteType == "public" then GuildRosterSetPublicNote(idx, text) else GuildRosterSetOfficerNote(idx, text) end
     alts[alt] = nil
     RA.Notice(("DKP: %s is no longer an alt (starts at 0 DKP)."):format(alt))
@@ -630,7 +619,7 @@ function DKP.AddExternal(name, class)
     if #name < 2 or #name > 12 or name:find("[%c%d%p%s]") then RA.Notice("DKP: invalid external name.") return false end
     if guild[name] then RA.Notice("DKP: " .. name .. " is in the guild already.") return false end
     if db.externals[name] then RA.Notice("DKP: " .. name .. " is an external already.") return false end
-    db.externals[name] = { total = 0, spent = 0, hours = 0, class = class, ver = 1 }
+    db.externals[name] = { total = 0, spent = 0, class = class, ver = 1 }
     DKP.OnExternalChanged(name)
     RA.Notice("DKP: added external " .. name .. ".")
     DKP.RefreshWindow()

@@ -17,6 +17,7 @@ local S = {           -- view state
     tab = "roster", filter = "raid", hideOffline = false, search = "",
     sortKey = "name", sortDesc = false, selected = nil,
     logScope = "everything", logBy = "all", logSearch = "", selectedLog = nil,
+    expanded = {},    -- [main] = true: its alts are shown in the guild list (collapsed by default)
 }
 
 local function Db() return DKP.Db() end
@@ -31,10 +32,10 @@ local function MakeRow(name, class, extra)
     local row = {
         name = name, class = class or (gi and gi.class) or (ext and ext.class),
         rank = gi and gi.rankName or (ext and "external") or "",
-        net = r and r.net, total = r and r.total, spent = r and r.spent, hours = r and r.hours,
+        rankIndex = DKP.GuildRank(DKP.MainOf(name)) or DKP.GuildRank(name), -- 0 = guild master
+        net = r and r.net, total = r and r.total, spent = r and r.spent,
         main = r and r.main, online = gi and gi.online, standby = Db().standby[name] and true or false,
     }
-    if DKP.Mode() == "own" and r then row.plus, row.minus = DKP.Delta7(name) end
     for k, v in pairs(extra or {}) do row[k] = v end
     return row
 end
@@ -47,8 +48,9 @@ end
 
 local function Compare(a, b)
     local k = S.sortKey
+    if k == "rank" then k = "rankIndex" end -- guild order, not alphabetical; non-members last
     local av, bv = a[k], b[k]
-    if k == "name" or k == "rank" or k == "class" then
+    if k == "name" or k == "class" then
         av, bv = (av or ""):lower(), (bv or ""):lower()
     end
     if av == nil and bv == nil then return a.name < b.name end
@@ -78,14 +80,36 @@ local function RosterRows()
         local out = {}
         for _, r in ipairs(kept) do
             out[#out + 1] = r
-            for _, alt in ipairs(DKP.AltsOf(r.name)) do
-                out[#out + 1] = { name = alt, alt = true, mainName = r.name, class = (DKP.GuildInfo(alt) or {}).class,
-                    rank = (DKP.GuildInfo(alt) or {}).rankName or "" }
+            local altList = DKP.AltsOf(r.name)
+            if #altList == 0 then r.tree = false
+            else r.tree = S.expanded[r.name] and "open" or "closed" end
+            if r.tree == "open" then
+                for _, alt in ipairs(altList) do
+                    out[#out + 1] = { name = alt, alt = true, class = (DKP.GuildInfo(alt) or {}).class,
+                        rank = (DKP.GuildInfo(alt) or {}).rankName or "" }
+                end
             end
         end
         kept = out
     end
     return kept
+end
+
+-- True when at least one main in the guild list is showing its alts.
+local function AnyExpanded()
+    for _, name in ipairs(DKP.GuildMains()) do
+        if S.expanded[name] and #DKP.AltsOf(name) > 0 then return true end
+    end
+    return false
+end
+
+-- Collapses every main if any is open, otherwise opens them all.
+local function ToggleAll()
+    local open = not AnyExpanded()
+    S.expanded = {}
+    if open then
+        for _, name in ipairs(DKP.GuildMains()) do S.expanded[name] = true end
+    end
 end
 
 local function Num(v, dim)
@@ -97,22 +121,31 @@ local function RefreshRoster()
     local rows = RosterRows()
     W.rosterList.Set(rows, function(r)
         if r.alt then
-            return { UI.GREY .. "  " .. r.name .. " (alt of " .. r.mainName .. ")|r", UI.GREY .. (r.rank or "") .. "|r",
-                UI.GREY .. UI.ClassName(r.class) .. "|r" }, false
+            return { UI.GREY .. "    " .. r.name .. "|r", UI.GREY .. (r.rank or "") .. "|r",
+                UI.GREY .. UI.ClassName(r.class) .. "|r" }, r.name == S.selected, false
         end
         local name = RA.ColoredNameText(r.name, r.class)
         if r.main then name = name .. UI.GREY .. " (" .. r.main .. ")|r" end
         if r.standby then name = name .. UI.BLUE .. " [sb]|r" end
-        local plus = r.plus ~= nil and (UI.GREEN .. "+" .. r.plus .. "|r") or UI.GREY .. "-|r"
-        local minus = r.minus ~= nil and (UI.RED .. "-" .. r.minus .. "|r") or UI.GREY .. "-|r"
         return { name, UI.GREY .. (r.rank or "") .. "|r", UI.GREY .. UI.ClassName(r.class) .. "|r",
-            Num(r.net), Num(r.total, true), Num(r.spent, true), r.hours and (UI.GREY .. string.format("%.1f", r.hours) .. "|r") or UI.GREY .. "-|r",
-            plus, minus }, r.name == S.selected
+            Num(r.net), Num(r.total, true), Num(r.spent, true) }, r.name == S.selected, r.tree
     end)
     for key, btn in pairs(W.filterButtons) do
         btn:SetText((S.filter == key and UI.GOLD or "") .. btn.label .. (S.filter == key and "|r" or ""))
     end
     W.hideCB:SetChecked(S.hideOffline)
+    -- the guild tree has a gutter: the expand/collapse all button sits there and "Name" moves right
+    local tree = S.filter == "guild"
+    W.nameHeader:SetPoint("TOPLEFT", tree and 24 or 4, -30)
+    W.nameHeader:SetWidth(tree and 170 or 190)
+    if tree then
+        local tex = "Interface\\Buttons\\UI-" .. (AnyExpanded() and "Minus" or "Plus") .. "Button-"
+        W.toggleAll:SetNormalTexture(tex .. "Up")
+        W.toggleAll:SetPushedTexture(tex .. "Down")
+        W.toggleAll:Show()
+    else
+        W.toggleAll:Hide()
+    end
     W.status:SetText(DKP.Mode() == "qdkp" and "QDKP is loaded: DKP are read from and written through QDKP."
         or (not DKP.GuildReady() and "Guild roster not read yet (press Refresh in the manager)." or ""))
 
@@ -122,6 +155,7 @@ local function RefreshRoster()
     if not sel then
         W.selName:SetText("No player selected")
         W.selSub:SetText("Click a row.")
+        W.selAlts:SetText("")
         for _, fs in ipairs(W.stat) do fs:SetText("-") end
         W.recent:SetText("")
     else
@@ -129,14 +163,15 @@ local function RefreshRoster()
         for _, m in ipairs(RA.GetRoster()) do if m.name == sel then class = m.class end end
         local gi = DKP.GuildInfo(DKP.MainOf(sel)) or DKP.GuildInfo(sel)
         class = class or (gi and gi.class) or (Db().externals[sel] or {}).class
-        W.selName:SetText(RA.ColoredNameText(sel, class))
+        W.selName:SetText(RA.ColoredNameText(sel, class) .. ((r and r.main) and (UI.GREY .. " (" .. r.main .. ")|r") or ""))
         local altList = DKP.AltsOf(DKP.MainOf(sel))
-        W.selSub:SetText(("%s  %s%s"):format(UI.ClassName(class), gi and gi.rankName or (Db().externals[sel] and "external" or ""),
-            (r and r.main) and ("  alt of " .. r.main) or (#altList > 0 and ("  alts: " .. table.concat(altList, ", ")) or "")))
+        W.selSub:SetText(("%s  %s"):format(UI.ClassName(class), gi and gi.rankName or (Db().externals[sel] and "external" or "")))
+        local otherAlts = {}
+        for _, a in ipairs(altList) do if a ~= sel then otherAlts[#otherAlts + 1] = a end end
+        W.selAlts:SetText(#otherAlts > 0 and table.concat(otherAlts, ", ") or UI.GREY .. "None.|r")
         W.stat[1]:SetText(r and tostring(Round(r.net)) or "-")
         W.stat[2]:SetText(r and tostring(Round(r.total)) or "-")
         W.stat[3]:SetText(r and tostring(Round(r.spent)) or "-")
-        W.stat[4]:SetText(r and string.format("%.1f", r.hours or 0) or "-")
         local lines, main = {}, DKP.MainOf(sel)
         local log = Db().log
         for i = #log, 1, -1 do
@@ -315,7 +350,6 @@ local function ShowChangeData()
         end
         C.total = Field("Total", -160, true)
         C.spent = Field("Spent", -184, true)
-        C.hours = Field("Hours", -208, false)
         C.net = UI.Text(f, "GameFontHighlight", "", 170, -164)
         local function UpdateNet()
             C.net:SetText(("Net: %d"):format((tonumber(C.total:GetText()) or 0) - (tonumber(C.spent:GetText()) or 0)))
@@ -323,9 +357,9 @@ local function ShowChangeData()
         C.total:SetScript("OnTextChanged", UpdateNet)
         C.spent:SetScript("OnTextChanged", UpdateNet)
         local apply = UI.Button(f, "Apply", 80, function()
-            DKP.SetValues(S.selected, C.total:GetText(), C.spent:GetText(), C.hours:GetText())
+            DKP.SetValues(S.selected, C.total:GetText(), C.spent:GetText())
         end)
-        apply:SetPoint("TOPLEFT", 16, -238)
+        apply:SetPoint("TOPLEFT", 16, -214)
         local close = UI.Button(f, "Close", 80, function() f:Hide() end)
         close:SetPoint("BOTTOMRIGHT", -16, 16)
         C.refresh = function()
@@ -333,7 +367,6 @@ local function ShowChangeData()
             C.title:SetText(S.selected or "")
             if r and not C.total:HasFocus() then C.total:SetText(tostring(Round(r.total))) end
             if r and not C.spent:HasFocus() then C.spent:SetText(tostring(Round(r.spent))) end
-            if r and not C.hours:HasFocus() then C.hours:SetText(string.format("%.1f", r.hours or 0)) end
             if r and r.main and not C.main:HasFocus() then C.main:SetText(r.main) end
         end
         f:SetScript("OnShow", function() C.refresh() end)
@@ -382,11 +415,9 @@ end
 -- Building the window --------------------------------------------------------------------------------------------------------------
 
 local ROSTER_HEADERS = {
-    { width = 128, text = "Name", key = "name" }, { width = 62, text = "Rank", key = "rank" },
-    { width = 76, text = "Class", key = "class" }, { width = 52, text = "Net", key = "net", justify = "RIGHT" },
+    { width = 190, text = "Name", key = "name" }, { width = 92, text = "Rank", key = "rank" },
+    { width = 90, text = "Class", key = "class" }, { width = 52, text = "Net", key = "net", justify = "RIGHT" },
     { width = 52, text = "Total", key = "total", justify = "RIGHT" }, { width = 52, text = "Spent", key = "spent", justify = "RIGHT" },
-    { width = 44, text = "Hours", key = "hours", justify = "RIGHT" }, { width = 36, text = "+7d", key = "plus", justify = "RIGHT" },
-    { width = 36, text = "-7d", key = "minus", justify = "RIGHT" },
 }
 
 local function BuildRosterPanel(panel)
@@ -402,38 +433,46 @@ local function BuildRosterPanel(panel)
     end
     W.hideCB = UI.Check(panel, "Hide offline", function(on) S.hideOffline = on; RefreshAll() end)
     W.hideCB:SetPoint("TOPLEFT", x + 4, 1)
+    W.toggleAll = CreateFrame("Button", nil, panel)
+    W.toggleAll:SetWidth(14)
+    W.toggleAll:SetHeight(14)
+    W.toggleAll:SetPoint("TOPLEFT", 7, -31) -- in line with the +/- buttons of the rows
+    W.toggleAll:SetScript("OnClick", function() ToggleAll(); RefreshAll() end)
     local search = UI.Edit(panel, 90, false, 20)
     search:SetPoint("TOPRIGHT", panel, "TOPLEFT", 555, -1)
     search:SetScript("OnTextChanged", function(self) S.search = RA.Trim(self:GetText() or ""); RefreshAll() end)
     UI.Text(panel, "GameFontDisableSmall", "Search", 470, -6, 40, "RIGHT")
 
-    UI.Headers(panel, 4, -30, ROSTER_HEADERS, function(key)
+    local headers = UI.Headers(panel, 4, -30, ROSTER_HEADERS, function(key)
         if S.sortKey == key then S.sortDesc = not S.sortDesc else S.sortKey, S.sortDesc = key, (key ~= "name" and key ~= "rank" and key ~= "class") end
         RefreshAll()
     end)
+    W.nameHeader = headers[1]
     local pane = UI.Pane(panel)
     pane:SetPoint("TOPLEFT", 0, -48)
     pane:SetWidth(562)
     pane:SetHeight(372)
     local _, child = UI.Scroll(pane, 540)
     W.rosterList = UI.List(child, {
-        { 128, "GameFontNormalSmall" }, { 62 }, { 76 }, { 52, nil, "RIGHT" }, { 52, nil, "RIGHT" }, { 52, nil, "RIGHT" },
-        { 44, nil, "RIGHT" }, { 36, nil, "RIGHT" }, { 36, nil, "RIGHT" },
-    }, function(row) S.selected = row.name; RefreshAll() end)
+        { 190, "GameFontNormalSmall" }, { 92 }, { 90 }, { 52, nil, "RIGHT" }, { 52, nil, "RIGHT" }, { 52, nil, "RIGHT" },
+    }, function(row) S.selected = row.name; RefreshAll() end,
+    function(row) S.expanded[row.name] = not S.expanded[row.name] or nil; RefreshAll() end)
     W.status = UI.Text(panel, "GameFontDisableSmall", "", 0, -426, 562)
 
     -- side panel
     local x0 = 576
     W.selName = UI.Text(panel, "GameFontNormalLarge", "", x0, -2, 250)
-    W.selSub = UI.Text(panel, "GameFontDisableSmall", "", x0, -26, 250)
+    W.selSub = UI.Text(panel, "GameFontDisableSmall", "", x0, -28, 250)
+    W.selSub:SetHeight(14) -- single line; the alt list has its own section below
+    if W.selSub.SetWordWrap then W.selSub:SetWordWrap(false) end
     local stats = UI.Pane(panel)
     stats:SetPoint("TOPLEFT", x0, -52)
     stats:SetWidth(250)
     stats:SetHeight(44)
     W.stat = {}
-    for i, label in ipairs({ "Net", "Total", "Spent", "Hours" }) do
-        UI.Text(stats, "GameFontDisableSmall", label, 8 + (i - 1) * 60, -6, 56)
-        W.stat[i] = UI.Text(stats, "GameFontHighlight", "-", 8 + (i - 1) * 60, -22, 56)
+    for i, label in ipairs({ "Net", "Total", "Spent" }) do
+        UI.Text(stats, "GameFontDisableSmall", label, 8 + (i - 1) * 80, -6, 76)
+        W.stat[i] = UI.Text(stats, "GameFontHighlight", "-", 8 + (i - 1) * 80, -22, 76)
     end
 
     UI.Text(panel, "GameFontNormal", "Amount", x0, -108)
@@ -461,21 +500,27 @@ local function BuildRosterPanel(panel)
     local change = UI.Button(panel, "Change data...", 110, ShowChangeData)
     change:SetPoint("LEFT", sb, "RIGHT", 4, 0)
 
-    UI.Text(panel, "GameFontNormal", "Externals", x0, -222)
-    W.extName = UI.Edit(panel, 100, false, 12)
-    W.extName:SetPoint("TOPLEFT", x0 + 62, -217)
-    local add = UI.Button(panel, "Add", 50, function()
+    -- externals row: label + box + Add + Remove must fit in the 250px side panel
+    UI.Text(panel, "GameFontNormal", "Externals", x0, -228)
+    W.extName = UI.Edit(panel, 74, false, 12)
+    W.extName:SetPoint("TOPLEFT", x0 + 66, -223)
+    local add = UI.Button(panel, "Add", 44, function()
         DKP.AddExternal(W.extName:GetText())
         W.extName:SetText("")
     end)
-    add:SetPoint("LEFT", W.extName, "RIGHT", 6, 0)
+    add:SetPoint("LEFT", W.extName, "RIGHT", 4, 0)
     local rem = UI.Button(panel, "Remove", 60, function()
         if S.selected then DKP.RemoveExternal(S.selected) end
     end)
     rem:SetPoint("LEFT", add, "RIGHT", 2, 0)
 
-    UI.Text(panel, "GameFontNormal", "Recent", x0, -252)
-    W.recent = UI.Text(panel, "GameFontHighlightSmall", "", x0, -270, 250)
+    UI.Text(panel, "GameFontNormal", "Alts", x0, -258)
+    W.selAlts = UI.Text(panel, "GameFontHighlightSmall", "", x0, -274, 250)
+    W.selAlts:SetHeight(36) -- up to three lines
+    W.selAlts:SetJustifyV("TOP")
+
+    UI.Text(panel, "GameFontNormal", "Recent", x0, -316)
+    W.recent = UI.Text(panel, "GameFontHighlightSmall", "", x0, -334, 250)
     W.recent:SetJustifyV("TOP")
 end
 

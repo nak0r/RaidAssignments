@@ -130,8 +130,11 @@ end
 -- A pooled list of rows. cols = { { width, font, justify }, ... }. onClick(data) when a row is clicked.
 -- list.Set(items, render) where render(item) returns a table of column texts and whether
 -- the row is selected, and optionally a text color prefix is part of the texts.
+-- A third return value adds a tree gutter before the first column: "open" or "closed"
+-- shows a -/+ button that calls onToggle(data), false only indents, nil means no gutter.
 local ROW_H = 19
-function UI.List(child, cols, onClick)
+local TOGGLE_W = 16
+function UI.List(child, cols, onClick, onToggle)
     local L = { rows = {} }
     local width = 0
     for _, c in ipairs(cols) do width = width + c[1] end
@@ -152,11 +155,20 @@ function UI.List(child, cols, onClick)
             local fs = row:CreateFontString(nil, "OVERLAY", c[2] or "GameFontHighlightSmall")
             fs:SetPoint("LEFT", x, 0)
             fs:SetWidth(c[1] - 4)
+            fs:SetHeight(ROW_H) -- one line per cell: long text is truncated instead of wrapping into the next row
+            if fs.SetWordWrap then fs:SetWordWrap(false) end
             fs:SetJustifyH(c[3] or "LEFT")
             row.c[k] = fs
             x = x + c[1]
         end
         row:SetScript("OnClick", function(self) if onClick then onClick(self.item) end end)
+        if onToggle then
+            row.toggle = CreateFrame("Button", nil, row)
+            row.toggle:SetWidth(14)
+            row.toggle:SetHeight(14)
+            row.toggle:SetPoint("LEFT", 3, 0)
+            row.toggle:SetScript("OnClick", function() onToggle(row.item) end)
+        end
         L.rows[i] = row
         return row
     end
@@ -164,8 +176,21 @@ function UI.List(child, cols, onClick)
         for i, item in ipairs(items) do
             local row = Row(i)
             row.item = item
-            local texts, selected = render(item)
+            local texts, selected, tree = render(item)
             for k = 1, #cols do row.c[k]:SetText(texts[k] or "") end
+            if row.toggle then
+                local gutter = tree ~= nil and TOGGLE_W or 0
+                row.c[1]:SetPoint("LEFT", 4 + gutter, 0)
+                row.c[1]:SetWidth(cols[1][1] - 4 - gutter)
+                if tree == "open" or tree == "closed" then
+                    local tex = "Interface\\Buttons\\UI-" .. (tree == "open" and "Minus" or "Plus") .. "Button-"
+                    row.toggle:SetNormalTexture(tex .. "Up")
+                    row.toggle:SetPushedTexture(tex .. "Down")
+                    row.toggle:Show()
+                else
+                    row.toggle:Hide()
+                end
+            end
             if selected then row.sel:Show() else row.sel:Hide() end
             row:Show()
         end

@@ -51,7 +51,7 @@ RA.defaults = {
         announce = true,       -- announce awards / zerosum / decay in raid chat
         sync = true,           -- share the log and externals with other officers in the raid
         syncMaxRank = 2,       -- guild rank index (0 = guild master) allowed to send DKP data
-        externals = {},        -- [name] = { total, spent, hours, class, ver }
+        externals = {},        -- [name] = { total, spent, class, ver }
         standby = {},          -- [name] = true
         log = {},              -- { id, t, by, name, g, s, kind, reason, group, undone }
         bid = { seconds = 30, outbidSeconds = 10, rollSeconds = 15, minBid = 1, allowOver = false },
