@@ -12,7 +12,6 @@ local UI = DKP.UI
 
 local W = {}          -- widgets
 local C = {}          -- Change data popup
-local X = {}          -- Export popup
 local S = {           -- view state
     tab = "roster", filter = "raid", hideOffline = false, search = "",
     sortKey = "name", sortDesc = false, selected = nil,
@@ -189,7 +188,7 @@ end
 
 -- Log tab data -----------------------------------------------------------------------------------------------------------
 
-local KIND_LABELS = { bid = "bid sale", roll = "roll sale" }
+local KIND_LABELS = { bid = "bid sale", roll = "roll sale", restore = "restore" }
 
 local function LogRows()
     local rows, byKey = {}, {}
@@ -379,37 +378,11 @@ end
 
 -- Export popup -------------------------------------------------------------------------------------------------------------------
 
+-- The export window lives in DKPExport.lua; it reads the log as filtered here.
+DKP.ExportLogRows = function() return W.logRows or {} end
+
 local function ShowExport()
-    local rows = W.logRows or {}
-    local lines = { "time\tplayer\ttype\tdkp\treason\tby\troll" }
-    for _, r in ipairs(rows) do
-        lines[#lines + 1] = table.concat({ date("%Y-%m-%d %H:%M", r.t), r.name, r.kind or "", r.sumG - r.sumS,
-            r.reason or "", r.by or "", r.roll or "" }, "\t")
-    end
-    if not X.frame then
-        local f = UI.Window("RaidAssignmentsDKPExport", 560, 380, "dkpExport", "Export log (Ctrl+C to copy)")
-        X.frame = f
-        local pane = UI.Pane(f)
-        pane:SetPoint("TOPLEFT", 14, -44)
-        pane:SetPoint("BOTTOMRIGHT", -14, 50)
-        local sf = CreateFrame("ScrollFrame", UI.Name("ExportScroll"), pane, "UIPanelScrollFrameTemplate")
-        sf:SetPoint("TOPLEFT", 6, -6)
-        sf:SetPoint("BOTTOMRIGHT", -28, 6)
-        X.box = CreateFrame("EditBox", nil, sf)
-        X.box:SetMultiLine(true)
-        X.box:SetAutoFocus(false)
-        X.box:SetFontObject(ChatFontNormal)
-        X.box:SetWidth(500)
-        X.box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
-        sf:SetScrollChild(X.box)
-        local close = UI.Button(f, "Close", 80, function() f:Hide() end)
-        close:SetPoint("BOTTOMRIGHT", -16, 16)
-    end
-    RA.ApplySolidBlackWindow(X.frame, "FULLSCREEN_DIALOG")
-    X.frame:Show()
-    X.box:SetText(table.concat(lines, "\n"))
-    X.box:HighlightText()
-    X.box:SetFocus()
+    if DKP.ShowExport then DKP.ShowExport("log") end
 end
 
 -- Building the window --------------------------------------------------------------------------------------------------------------

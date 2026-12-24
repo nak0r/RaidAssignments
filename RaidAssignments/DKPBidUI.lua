@@ -251,6 +251,29 @@ function DKP.BuildBidPanel(parent)
         x, -368, 252)
 
     panel:SetScript("OnShow", Refresh)
-    DKP.BidRefresh = Refresh
+
+    -- keyword rules mode (DKPBidRulesUI.lua) shares the tab; the button above the tab switches
+    local rules = DKP.BuildRulesPanel and DKP.BuildRulesPanel(parent)
+    local modeBtn = UI.Button(parent, "", 190, function()
+        if DKP.BidActive() or (DKP.RulesActive and DKP.RulesActive()) then RA.Notice("DKP: finish the running bid first.") return end
+        local cfg = DKP.BidCfg()
+        cfg.mode = (cfg.mode == "rules") and "offer" or "rules"
+        DKP.BidRefresh()
+    end)
+    modeBtn:SetPoint("BOTTOMRIGHT", parent, "TOPRIGHT", 0, 8)
+    DKP.BidRefresh = function()
+        local isRules = rules and DKP.BidCfg().mode == "rules"
+        modeBtn:SetText("Mode: " .. (isRules and (UI.GOLD .. "keyword rules|r") or (UI.GOLD .. "roll offer|r")))
+        if isRules then
+            panel:Hide()
+            rules:Show()
+            DKP.RulesRefresh()
+        else
+            if rules then rules:Hide() end
+            panel:Show()
+            Refresh()
+        end
+    end
+    if rules then rules:Hide() end
     return panel
 end

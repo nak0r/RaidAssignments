@@ -54,7 +54,16 @@ RA.defaults = {
         externals = {},        -- [name] = { total, spent, class, ver }
         standby = {},          -- [name] = true
         log = {},              -- { id, t, by, name, g, s, kind, reason, group, undone }
-        bid = { seconds = 30, outbidSeconds = 10, rollSeconds = 15, minBid = 1, allowOver = false },
+        whisperQueries = false, -- answer ?dkp / !dkp / ?log whispers (DKPQuery.lua)
+        queryOthers = true,    -- ...including ?dkp <name> for another player
+        queryLog = true,       -- ...and ?log [name] (last entries of the log)
+        hideQueries = true,    -- hide the query whispers and the answers from your chat
+        backups = {},          -- DKP snapshots, newest last (DKPBackup.lua)
+        backupMax = 5,
+        -- bid: mode "offer" = roll offer bidding (DKPBid.lua), "rules" = keyword / formula rules (DKPBidRules.lua)
+        bid = { seconds = 30, outbidSeconds = 10, rollSeconds = 15, minBid = 1, allowOver = false, mode = "offer",
+            maxBid = 0, allowMultiple = true, allowLesser = false, autoRoll = false, fromWhisper = true, fromRaid = true,
+            ackBids = false, countdown = 3, mintowinStep = 1 },
     },
     msFinal = { accepted = false, list = {} },
     channel = "RAID",   -- "RAID" (/raid) or "RW" (/rw raid warning)

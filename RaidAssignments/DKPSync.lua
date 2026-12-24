@@ -22,7 +22,7 @@ local DKP = RA.DKP
 local PREFIX = "RADKP"
 local WINDOW = 6 * 3600
 local SEND_INTERVAL = 0.3
-local KINDS = { charge = true, award = true, raid = true, zerosum = true, decay = true, adjust = true, bid = true, roll = true }
+local KINDS = { charge = true, award = true, raid = true, zerosum = true, decay = true, adjust = true, bid = true, roll = true, restore = true }
 
 local pendingLog, pendingExt = {}, {}  -- [entry id] / [external name] = GetTime() when it may be sent
 local outQueue = {}

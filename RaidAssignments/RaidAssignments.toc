@@ -14,9 +14,14 @@ LootTracker.lua
 DKP.lua
 DKPSync.lua
 DKPBid.lua
+DKPBidRules.lua
+DKPQuery.lua
+DKPBackup.lua
 DKPUI.lua
 DKPManager.lua
 DKPBidUI.lua
+DKPBidRulesUI.lua
+DKPExport.lua
 DKPWindow.lua
 PallyPower.lua
 Windows.lua

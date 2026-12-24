@@ -252,6 +252,7 @@ end
 
 function DKP.BidStart(item, seconds)
     if not CanLead() then return false end
+    if DKP.RulesActive and DKP.RulesActive() then RA.Notice("DKP: a keyword bid is running; finish or cancel it first.") return false end
     local cfg = Cfg()
     item = RA.Trim(item or "")
     if item == "" then RA.Notice("DKP: put an item link in the box first (shift-click an item).") return false end
@@ -442,11 +443,29 @@ events:SetScript("OnUpdate", function(self, elapsed)
 end)
 
 -- /ras dkp bid [item link] [seconds] | outbid | rolls | winner | reroll | charge | cancel
---              | min <n> | seconds <n>
+--              | min <n> | seconds <n> | mode offer|rules | rules (edit the keyword rules)
+-- In rules mode: bid [item] [seconds] | lastcall (or outbid) | winner | charge | cancel.
 function DKP.BidCommand(rest)
     rest = RA.Trim(rest or "")
     local cfg = Cfg()
     if rest == "" then if DKP.ShowRoster then DKP.ShowRoster("bid") end return end
+    local mode = rest:match("^mode%s+(%a+)$")
+    if mode then
+        if mode ~= "offer" and mode ~= "rules" then RA.Notice("DKP: /ras dkp bid mode offer|rules") return end
+        if DKP.BidActive() or (DKP.RulesActive and DKP.RulesActive()) then RA.Notice("DKP: finish the running bid first.") return end
+        cfg.mode = mode
+        RA.Notice("DKP bidding mode: " .. (mode == "rules" and "keyword rules" or "roll offer") .. ".")
+        Refresh()
+        return
+    end
+    if rest == "rules" then if DKP.ShowRulesEditor then DKP.ShowRulesEditor() end return end
+    if cfg.mode == "rules" and DKP.RulesStart then
+        if rest == "lastcall" or rest == "outbid" then DKP.RulesLastCall() return end
+        if rest == "winner" then DKP.RulesSetWinner() return end
+        if rest == "charge" then DKP.RulesCharge() return end
+        if rest == "cancel" then DKP.RulesCancel() return end
+        if rest == "rolls" or rest == "reroll" then RA.Notice("DKP: rolls are part of the keyword rules (ties roll off by themselves).") return end
+    end
     if rest == "outbid" then DKP.BidCallOutbids() return end
     if rest == "rolls" then DKP.BidCallRolls() return end
     if rest == "winner" then DKP.BidSetWinner() return end
@@ -459,5 +478,6 @@ function DKP.BidCommand(rest)
     if secs then cfg.seconds = tonumber(secs); RA.Notice("DKP bidding time: " .. secs .. "s") return end
     local item = rest:match("(|c%x+|Hitem:.-|h.-|h|r)")
     local seconds = item and tonumber(rest:match("(%d+)%s*$")) or nil
+    if cfg.mode == "rules" and DKP.RulesStart then DKP.RulesStart(item or rest, seconds) return end
     DKP.BidStart(item or rest, seconds)
 end

@@ -27,7 +27,7 @@ end
 
 function DKP.ShowWindow()
     if not W.frame then
-        local f = UI.Window("RaidAssignmentsDKPManager", 400, 282, "dkpManager", "DKP Manager")
+        local f = UI.Window("RaidAssignmentsDKPManager", 400, 306, "dkpManager", "DKP Manager")
         W.frame = f
         W.status = UI.Text(f, "GameFontDisableSmall", "", 16, -40, 368)
 
@@ -63,8 +63,12 @@ function DKP.ShowWindow()
             RefreshManager()
         end)
         refresh:SetPoint("LEFT", post, "RIGHT", 4, 0)
+        local export = UI.Button(f, "Export...", 80, function() DKP.ShowExport("standings") end)
+        export:SetPoint("TOPLEFT", 16, -212)
+        local backups = UI.Button(f, "Snapshots...", 100, function() DKP.ShowBackups() end)
+        backups:SetPoint("LEFT", export, "RIGHT", 4, 0)
 
-        UI.Text(f, "GameFontDisableSmall", "Everything per player (charge, award, history, bidding) is in the Roster window.", 16, -222, 368)
+        UI.Text(f, "GameFontDisableSmall", "Everything per player (charge, award, history, bidding) is in the Roster window.", 16, -246, 368)
         local close = UI.Button(f, "Close", 80, function() f:Hide() end)
         close:SetPoint("BOTTOMRIGHT", -16, 16)
         f:SetScript("OnShow", function() DKP.RequestRoster(); RefreshManager() end)
@@ -99,11 +103,15 @@ local function RefreshOptions()
     O.sync:SetChecked(db.sync ~= false)
     O.loot:SetChecked(db.showInLoot)
     O.query:SetChecked(db.answerQueries)
+    O.whisper:SetChecked(db.whisperQueries)
+    O.others:SetChecked(db.queryOthers ~= false)
+    O.qlog:SetChecked(db.queryLog ~= false)
+    O.hide:SetChecked(db.hideQueries ~= false)
 end
 
 function DKP.ShowOptions()
     if not O.frame then
-        local f = UI.Window("RaidAssignmentsDKPOptions", 420, 328, "dkpOptions", "DKP Options")
+        local f = UI.Window("RaidAssignmentsDKPOptions", 420, 406, "dkpOptions", "DKP Options")
         O.frame = f
         local db = Db()
 
@@ -138,6 +146,17 @@ function DKP.ShowOptions()
         O.loot:SetPoint("TOPLEFT", 12, -248)
         O.query = UI.Check(f, "Leader answers !dkp", function(on) Db().answerQueries = on end)
         O.query:SetPoint("TOPLEFT", 212, -248)
+
+        UI.Text(f, "GameFontNormal", "Whisper queries", 16, -280)
+        O.whisper = UI.Check(f, "Answer ?dkp / !dkp / ?log whispers", function(on) Db().whisperQueries = on end)
+        O.whisper:SetPoint("TOPLEFT", 12, -296)
+        O.others = UI.Check(f, "Allow ?dkp <name>", function(on) Db().queryOthers = on end)
+        O.others:SetPoint("TOPLEFT", 252, -296)
+        O.qlog = UI.Check(f, "Allow ?log", function(on) Db().queryLog = on end)
+        O.qlog:SetPoint("TOPLEFT", 12, -320)
+        O.hide = UI.Check(f, "Hide query whispers", function(on) Db().hideQueries = on end)
+        O.hide:SetPoint("TOPLEFT", 252, -320)
+        UI.Text(f, "GameFontDisableSmall", "With QDKP loaded and its own whisper answers on, the ? forms are left to QDKP.", 16, -348, 388)
         local close = UI.Button(f, "Close", 80, function() f:Hide() end)
         close:SetPoint("BOTTOMRIGHT", -16, 16)
         f:SetScript("OnShow", RefreshOptions)

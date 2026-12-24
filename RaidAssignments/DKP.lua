@@ -371,7 +371,7 @@ end
 
 local function NewId() return ("%x%04x"):format(time(), math.random(0, 65535)) end
 
--- kind: charge, award, raid, zerosum, decay, adjust, bid, roll (a sale decided by bidding / by a roll)
+-- kind: charge, award, raid, zerosum, decay, adjust, restore (a backup restore), bid, roll (a sale decided by bidding / by a roll)
 local function AddLog(kind, name, gain, spend, reason, group, roll)
     local db = Db()
     local e = { id = NewId(), t = time(), by = Me(), name = name, g = gain, s = spend, kind = kind,
@@ -623,6 +623,7 @@ function DKP.Decay(scope, perc)
             names = QDKPRaidNames()
             if #names == 0 then RA.Notice("DKP: QDKP has nobody in the raid to decay.") return false end
         end
+        if scope == "guild" and DKP.AutoBackup then DKP.AutoBackup("before guild decay") end
         local before = QDKPNetSum(names)
         local ok, err = pcall(QDKP2_Decay, scope, perc)
         if not ok then RA.Notice("DKP: QDKP refused the decay: " .. tostring(err)) return false end
@@ -642,6 +643,7 @@ function DKP.Decay(scope, perc)
     else
         for _, r in ipairs(Recipients()) do names[#names + 1] = r.name end
     end
+    if scope == "guild" and DKP.AutoBackup then DKP.AutoBackup("before guild decay") end
     local group, n = "decay|" .. NewId(), 0
     for _, name in ipairs(names) do
         local main = MainOf(name)
@@ -710,6 +712,50 @@ function DKP.SetValues(name, total, spent)
     DKP.RefreshWindow()
     return true
 end
+
+-- Adds gain to total and spend to spent (either may be negative) through whoever owns the
+-- player's DKP: QDKP or this addon (logged as `kind`). Quiet: returns ok, reason and lets
+-- the caller report. With noUpload, QDKP changes wait for DKP.QDKPUpload() (batches).
+function DKP.Adjust(name, gain, spend, kind, reason, group, noUpload)
+    name = RA.StripRealm(name or "")
+    gain, spend = Round(Num(gain)), Round(Num(spend))
+    if gain == 0 and spend == 0 then return true end
+    local ok, why = DKP.CanWrite(name)
+    if not ok then return false, why end
+    local route, whyNot = Route(name)
+    if not route then return false, whyNot end
+    if route == "qdkp" then
+        if type(QDKP2_AddTotals) ~= "function" then return false, "this QDKP has no QDKP2_AddTotals" end
+        local okC, err = pcall(QDKP2_AddTotals, name, gain ~= 0 and gain or nil, spend ~= 0 and spend or nil, nil,
+            reason, true, nil, nil, true)
+        if not okC then return false, tostring(err) end
+        if not noUpload then QDKPUpload(false) end
+        return true
+    end
+    return Change(kind or "adjust", name, gain, spend, reason, group)
+end
+
+-- Sends QDKP's pending changes to the guild notes (after batched DKP.Adjust calls).
+function DKP.QDKPUpload()
+    if DKP.Mode() == "qdkp" then QDKPUpload(false) end
+end
+
+-- Every player with DKP the current source knows: { name = true }. Guild mains (from the
+-- guild roster), this addon's externals and, with QDKP, QDKP's own externals.
+function DKP.AllPlayers()
+    local set = {}
+    for _, name in ipairs(DKP.GuildMains()) do set[name] = true end
+    local db = Db()
+    for name in pairs(db and db.externals or {}) do set[name] = true end
+    if DKP.Mode() == "qdkp" and type(QDKP2name) == "table" then
+        for _, name in ipairs(QDKP2name) do
+            if QDKPMain(name) == name then set[name] = true end
+        end
+    end
+    return set
+end
+
+DKP.NewId = NewId
 
 function DKP.DescribeEntry(e, short)
     local parts = {}
@@ -892,8 +938,11 @@ end)
 -- /ras dkp ext add|remove <name>
 -- /ras dkp standby add|remove <name> | standby clear
 -- /ras dkp bid [item link] [seconds] | bid outbid | bid rolls | bid winner | bid cancel | bid min|seconds   (DKPBid.lua)
+-- /ras dkp bid mode offer|rules | bid rules                                                     (DKPBidRules.lua)
+-- /ras dkp export [standings|log]    the export window (DKPExport.lua)
+-- /ras dkp backup [label] | backups | restore <n>                                             (DKPBackup.lua)
 -- /ras dkp notes officer|public | source auto|qdkp|own
--- /ras dkp on|off | loot on|off | query on|off | announce on|off | sync on|off | status
+-- /ras dkp on|off | loot on|off | query on|off | whisper on|off | announce on|off | sync on|off | status
 
 local function PrintStanding(name)
     local r = DKP.Get(name)
@@ -945,9 +994,9 @@ function DKP.Command(arg)
         RA.Notice(("DKP: module %s, %s."):format(
             db.enabled and "ON" or "OFF", DKP.ModeText()))
         local ok, why = DKP.CanWrite()
-        RA.Notice(("DKP: you %s change DKP%s. Loot lines %s, !dkp %s, announce %s, sync %s."):format(
+        RA.Notice(("DKP: you %s change DKP%s. Loot lines %s, !dkp %s, whisper queries %s, announce %s, sync %s."):format(
             ok and "can" or "cannot", ok and "" or (" (" .. why .. ")"), db.showInLoot and "ON" or "OFF", db.answerQueries and "ON" or "OFF",
-            db.announce and "ON" or "OFF", db.sync ~= false and "ON" or "OFF"))
+            db.whisperQueries and "ON" or "OFF", db.announce and "ON" or "OFF", db.sync ~= false and "ON" or "OFF"))
     elseif cmd == "post" then DKP.Post(tonumber(rest) or 15)
     elseif cmd == "charge" or cmd == "award" or cmd == "zerosum" then
         local name, amount, reason = rest:match("^(%S+)%s+(%d+)%s*(.-)$")
@@ -990,6 +1039,11 @@ function DKP.Command(arg)
         if sub == "clear" then DKP.ClearStandby()
         elseif (sub == "add" or sub == "remove") and name ~= "" then DKP.SetStandby(name, sub == "add")
         else RA.Notice("DKP: /ras dkp standby add|remove <name>  or  standby clear") end
+    elseif cmd == "whisper" then OnOff(db, "whisperQueries", rest, "whisper queries (?dkp, ?log)")
+    elseif cmd == "export" then
+        if DKP.ShowExport then DKP.ShowExport(rest == "log" and "log" or "standings") end
+    elseif cmd == "backup" or cmd == "backups" or cmd == "restore" then
+        if DKP.BackupCommand then DKP.BackupCommand(cmd, rest) end
     elseif cmd == "roster" or cmd == "log" then
         if DKP.ShowRoster then DKP.ShowRoster(cmd == "log" and "log" or "roster") end
     elseif cmd == "bid" or cmd == "bids" then
