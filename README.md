@@ -85,6 +85,7 @@ Every section has its own **Select All** checkbox and **Post** button (flush lef
   - **Auto loot boss items:** when you are Master Looter, boss loot (corpse, or a chest up to 20 min after the kill) goes to you automatically. You can filter by quality and add items to a blacklist (shift-click or item ID). Shadowfrost Shard, Fragment of Val'anyr and both Acidic Bloods are blacklisted by default. Quest items are looted normally, and holding Shift skips auto loot.
   - **Only in these raids** limits the Loot Changer to ICC, RS, Ulduar and/or Naxxramas. With none ticked, it works in any raid.
   - A status line shows the current loot method and master looter. Nothing happens in test mode.
+- **Loot Tracker** (last section): **Open Loot Tracker** opens a window with a **History** dropdown of the last 10 raids, a timestamped list of that raid's kills, and the loot of the selected kill with who received each item. Addon users in the raid share what they recorded, so everyone ends up with the same history (no duplicates, several copies of one item are kept); emblems and BoE items from trash are skipped. **Share with raid** turns the sync with other addon users off (`/ras loot share on|off`); **Track drops** turns recording off and **Clear selected** clears the chosen kill.
 
 ## Widget & minimap button
 Open the addon from the on-screen logo widget or the minimap-edge button (both shown by default; settings in **Options > Widget** or `/ras widget`, saved locally and not synced).
