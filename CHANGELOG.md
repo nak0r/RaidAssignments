@@ -23,6 +23,10 @@ All notable changes to RaidAssignments (WotLK 3.3.5a).
 ### Removed
 - **DKP hours:** hours are no longer read or tracked (a `Hrs:` value already in a note is kept as is), externals have no hours field and the 7-day columns are gone. Automatic boss kill awards, raid award shares and bid price options were removed before release.
 
+### Fixed
+- **Loot Tracker Gunship and Valithria:** both are now recorded as their own kills (Gunship by the victory yell, Valithria by Dreamwalker's Rage), so their chest loot no longer lands under Lady Deathwhisper or Festergut. Needs the English client.
+- **Loot Tracker non-boss loot:** gems and recipes are only recorded when seen on a boss corpse, and a chat line or a roll without a boss corpse can only add a new item within 5 minutes of the kill. Recipients of items already recorded are still filled in for 20 minutes.
+
 ### Changed
 - **Loot Changer boss detection:** the boss scan also runs in any raid while the Loot Tracker is on. Loot swaps still only happen inside the Loot Changer's own raid filter.
 
