@@ -937,25 +937,48 @@ local function RaidLabel(raid)
     return date("%a %d %b", raid.newest) .. " - " .. raid.instance .. " (" .. n .. (n == 1 and " kill)" or " kills)")
 end
 
--- Clears the loot records of the selected kill.
-local selectedRaidAt, selectedKillKey, selectedKill
-function Tracker.ClearSelected()
+-- Removes the records of the given kills (entries of BuildKills).
+local function RemoveKills(kills)
     local db = Db()
-    local kill = selectedKill
-    if not db or not kill then return end
     local gone = {}
-    for _, rec in ipairs(kill.drops) do gone[rec] = true end
+    for _, kill in ipairs(kills) do
+        for _, rec in ipairs(kill.drops) do gone[rec] = true end
+    end
     local kept = {}
     for _, rec in ipairs(db.drops) do
         if not gone[rec] then kept[#kept + 1] = rec end
     end
     db.drops = kept
-    AddTombstone(kill.boss, kill.instance, kill.at) -- other players must not send it back
+    for _, kill in ipairs(kills) do
+        AddTombstone(kill.boss, kill.instance, kill.at) -- other players must not send it back
+        -- New awards must not go into records that were removed.
+        if lastKill and lastKill.killAt == kill.at and lastKill.boss == kill.boss then lastKill.records = {} end
+    end
     pending = {}
-    -- New awards must not go into records that were removed.
-    if lastKill and lastKill.killAt == kill.at and lastKill.boss == kill.boss then lastKill.records = {} end
+end
+
+local selectedRaidAt, selectedKillKey, selectedKill, selectedRaid
+
+-- Clears the loot records of the selected kill.
+function Tracker.ClearSelected()
+    if not Db() or not selectedKill then return end
+    RemoveKills({ selectedKill })
     selectedKillKey = nil
     RefreshWindow()
+end
+
+-- Clears every kill of one raid. The raid is named by its instance and first
+-- kill, which stay the same if another kill arrives while the popup is open.
+function Tracker.ClearRaid(instance, oldest)
+    if not Db() then return end
+    for _, raid in ipairs(BuildRaids()) do
+        if raid.instance == instance and raid.oldest == oldest then
+            RemoveKills(raid.kills)
+            selectedRaidAt, selectedKillKey = nil, nil
+            RefreshWindow()
+            return
+        end
+    end
 end
 
 -- Window --------------------------------------------------------------------
@@ -1011,6 +1034,7 @@ RefreshWindow = function()
         if r.newest == selectedRaidAt then raid = r end
     end
     raid = raid or raids[1]
+    selectedRaid = raid
     selectedRaidAt = raid and raid.newest
     UIDropDownMenu_SetText(historyDD, raid and RaidLabel(raid) or "No raids recorded")
     enabledCB:SetChecked(db.enabled)
@@ -1063,6 +1087,18 @@ StaticPopupDialogs["RAIDASSIGNMENTS_LOOT_TRACKER_CLEAR"] = {
         self:SetFrameLevel(((frame and frame:GetFrameLevel()) or 0) + 50)
     end,
     OnHide = function(self) self:SetFrameStrata("DIALOG") end,
+    timeout = 0,
+    whileDead = 1,
+    hideOnEscape = 1,
+}
+
+StaticPopupDialogs["RAIDASSIGNMENTS_LOOT_TRACKER_CLEAR_RAID"] = {
+    text = "Clear the loot records of EVERY kill in this raid?\n\n%s\n\nThis cannot be undone.",
+    button1 = YES,
+    button2 = NO,
+    OnAccept = function(self, raid) Tracker.ClearRaid(raid.instance, raid.oldest) end,
+    OnShow = StaticPopupDialogs["RAIDASSIGNMENTS_LOOT_TRACKER_CLEAR"].OnShow,
+    OnHide = StaticPopupDialogs["RAIDASSIGNMENTS_LOOT_TRACKER_CLEAR"].OnHide,
     timeout = 0,
     whileDead = 1,
     hideOnEscape = 1,
@@ -1176,8 +1212,15 @@ function Tracker.ShowWindow()
         end)
         clearBtn:SetPoint("BOTTOMLEFT", 16, 14)
 
+        local clearRaidBtn = RA.MakeButton(frame, "Clear raid", 90, 24, function()
+            if selectedRaid then
+                StaticPopup_Show("RAIDASSIGNMENTS_LOOT_TRACKER_CLEAR_RAID", RaidLabel(selectedRaid), nil, selectedRaid)
+            end
+        end)
+        clearRaidBtn:SetPoint("LEFT", clearBtn, "RIGHT", 8, 0)
+
         shareCB = CreateFrame("CheckButton", "RaidAssignmentsLootTrackerShareCB", frame, "UICheckButtonTemplate")
-        shareCB:SetPoint("LEFT", clearBtn, "RIGHT", 16, 0)
+        shareCB:SetPoint("LEFT", clearRaidBtn, "RIGHT", 16, 0)
         _G[shareCB:GetName() .. "Text"]:SetText("Share with raid")
         shareCB:SetScript("OnClick", function(self)
             local db = Db()
