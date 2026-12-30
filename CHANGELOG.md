@@ -12,6 +12,10 @@ All notable changes to RaidAssignments (WotLK 3.3.5a).
 - **Loot Tracker window:** opened with the **Open Loot Tracker** button in Pug Tools (or `/ras loot`). A **History** dropdown lists the last 10 raids (kills in the same instance less than 6 hours apart); the left list shows that raid's kills with timestamps, and clicking one shows its loot and who received each item. Drops nobody wanted show "everyone passed". Emblems and BoE items from trash are not tracked. **Track drops** switches recording and **Clear selected** removes the chosen kill (after confirmation).
 - **`/ras loot [N|on|off|clear]`:** with no argument opens the window. A number prints the last N drops to chat (default 15). `on`/`off` toggles tracking and `clear` empties the list.
 
+### Fixed
+- **Loot Tracker Gunship and Valithria:** both are now recorded as their own kills (Gunship by the victory yell, Valithria by Dreamwalker's Rage), so their chest loot no longer lands under Lady Deathwhisper or Festergut. Needs the English client.
+- **Loot Tracker non-boss loot:** gems and recipes are only recorded when seen on a boss corpse, and a chat line or a roll without a boss corpse can only add a new item within 5 minutes of the kill. Recipients of items already recorded are still filled in for 20 minutes.
+
 ### Changed
 - **Loot Changer boss detection:** the boss scan also runs in any raid while the Loot Tracker is on. Loot swaps still only happen inside the Loot Changer's own raid filter.
 

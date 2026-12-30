@@ -27,6 +27,16 @@ local RECENT_BOSS_SECONDS = 1200 -- auto loot stays armed this long after a boss
 local GROUP_HOLD_MAX_SECONDS = 180 -- stop waiting for a dead master looter after this long
 local OLD_GROUP_DELAY, NEW_GROUP_DELAY = 10, 25
 
+-- Encounters won without a boss dying (the loot is in a chest), and how each is
+-- recognised, the same way DBM does it: a victory yell or a spell cast.
+local GUNSHIP, VALITHRIA = "Icecrown Gunship Battle", "Valithria Dreamwalker"
+local VICTORY_YELLS = {
+    ["Don't say I didn't warn ya, scoundrels! Onward, brothers and sisters!"] = GUNSHIP, -- Alliance
+    ["The Alliance falter. Onward to the Lich King!"] = GUNSHIP,                          -- Horde
+}
+local VICTORY_SPELLS = { [71189] = VALITHRIA } -- Dreamwalker's Rage, cast once she is fully healed
+local WON_QUIET_SECONDS = 60 -- her or the ships still being there must not start a new fight
+
 local timers = {}          -- [tag] = { at = GetTime() + delay, fn = function }
 local state = {
     inCombat = false,
@@ -40,6 +50,7 @@ local bossNames = {}       -- names of bosses seen this raid (used to spot boss 
 local lastBossTime = 0     -- last time a boss fight started or ended (for auto loot)
 local scanAcc, endAcc = 0, 0
 local autoLootUntil = 0    -- accept BoP confirmations until this time
+local quietUntil = 0       -- no boss scan right after an encounter was won by yell or spell
 local events = CreateFrame("Frame") -- event handler; its OnUpdate only runs while there is work
 
 -- Items blacklisted by default (can be removed in the Pug Tools tab): id, name, quality.
@@ -267,6 +278,7 @@ local function IsActiveWorldBoss(unit)
 end
 
 local function ScanForBosses()
+    if GetTime() < quietUntil then return false end
     -- Outside the Loot Changer's instance filter we still scan when the Loot Tracker
     -- wants kills; OnBossEngaged then keeps the loot swaps off (state.allowed).
     if not InAllowedInstance() and not (Loot.TrackerWants and Loot.TrackerWants()) then return false end
@@ -401,7 +413,28 @@ local function OnBossEnded(killed)
     end
 end
 
+-- A yell or spell says the encounter is won, although no boss died. It may
+-- arrive during the fight or just after this client saw everyone leave combat.
+local function OnEncounterWon(name)
+    if GetTime() < quietUntil or not NeedsDetection() then return end
+    if not InAllowedInstance() and not (Loot.TrackerWants and Loot.TrackerWants()) then return end
+    quietUntil = GetTime() + WON_QUIET_SECONDS
+    bossNames[name] = true
+    if state.boss then
+        state.alive, state.fought = {}, { [name] = true }
+        OnBossEnded(true)
+        return
+    end
+    lastBossTime = GetTime()
+    RA.Log("INFO", "loot changer: %s won", name)
+    if Loot.onBossKill then
+        local ok, err = pcall(Loot.onBossKill, { name })
+        if not ok then RA.Log("ERROR", "loot tracker kill hook failed: %s", tostring(err)) end
+    end
+end
+
 local function ResetAll()
+    quietUntil = 0
     for k in pairs(timers) do timers[k] = nil end
     state.inCombat, state.boss, state.waitEnd = false, false, false
     state.alive = {}
@@ -561,6 +594,7 @@ events:RegisterEvent("RAID_ROSTER_UPDATE")
 events:RegisterEvent("PARTY_LOOT_METHOD_CHANGED")
 events:RegisterEvent("LOOT_OPENED")
 events:RegisterEvent("LOOT_BIND_CONFIRM")
+events:RegisterEvent("CHAT_MSG_MONSTER_YELL")
 events:SetScript("OnEvent", function(self, event, ...)
     if event == "PLAYER_REGEN_DISABLED" then
         state.waitEnd = false
@@ -573,11 +607,16 @@ events:SetScript("OnEvent", function(self, event, ...)
         state.inCombat = false
         if state.boss then state.waitEnd = true; endAcc = 0; self:Show() end
     elseif event == "COMBAT_LOG_EVENT_UNFILTERED" then
-        local _, subevent, _, _, _, destGUID = ...
+        local _, subevent, _, _, _, destGUID, _, _, spellId = ...
         if subevent == "UNIT_DIED" and state.alive[destGUID] then
             state.alive[destGUID] = nil
             if not next(state.alive) then OnBossEnded(true) end
+        elseif subevent == "SPELL_CAST_START" and VICTORY_SPELLS[spellId] then
+            OnEncounterWon(VICTORY_SPELLS[spellId])
         end
+    elseif event == "CHAT_MSG_MONSTER_YELL" then
+        local name = VICTORY_YELLS[(...)]
+        if name then OnEncounterWon(name) end
     elseif event == "RAID_ROSTER_UPDATE" then
         if not RA.InRaid() then
             ResetAll()

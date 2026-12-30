@@ -19,6 +19,7 @@ local Tracker = {}
 RA.LootTracker = Tracker
 
 local RECENT_KILL_SECONDS = 1200 -- drops are attributed to a kill this long after it
+local NEW_ITEM_SECONDS = 300     -- a chat line or chest roll can only add a new item this soon after it
 local MAX_DROPS = 800            -- oldest records are removed beyond this
 
 
@@ -68,10 +69,21 @@ local function IsBoE(link)
     return false
 end
 
--- Emblems are skipped everywhere; BoE items are skipped unless they came from a boss corpse.
+local RECIPE_CLASS, GEM_CLASS
+if GetAuctionItemClasses then
+    RECIPE_CLASS, GEM_CLASS = select(9, GetAuctionItemClasses())
+end
+
+local function IsGemOrRecipe(link)
+    local itemType = link and select(6, GetItemInfo(link))
+    return itemType ~= nil and (itemType == (GEM_CLASS or "Gem") or itemType == (RECIPE_CLASS or "Recipe"))
+end
+
+-- Emblems are skipped everywhere; BoE items, gems and recipes are skipped unless
+-- they came from a boss corpse (they are what trash drops).
 local function Ignored(id, link, fromBoss)
     if EMBLEMS[id] then return true end
-    return (not fromBoss) and IsBoE(link)
+    return (not fromBoss) and (IsBoE(link) or IsGemOrRecipe(link))
 end
 
 local lastKill = nil  -- the most recent boss kill (see OnBossKill)
@@ -310,6 +322,11 @@ function Tracker.OnStartRoll(rollID)
     local link = GetLootRollItemLink(rollID)
     local id = link and tonumber(link:match("item:(%d+)"))
     if not id or Ignored(id, link, fromBoss) then return end
+    -- Long after the kill, a roll without a boss corpse is most likely trash.
+    if not fromBoss and GetTime() - kill.at > NEW_ITEM_SECONDS and not kill.records[id]
+        and not FindKillRecord(kill.boss, kill.instance, CanonKillAt(kill.boss, kill.instance, kill.killAt), id) then
+        return
+    end
     kill.rolls[id] = (kill.rolls[id] or 0) + 1
     Note(kill, id, link, kill.rolls[id])
 end
@@ -359,10 +376,10 @@ local function Award(itemId, link, qty, receiver, kind)
     -- A chat line cannot say where an item came from (trash, another boss), so it only
     -- names the recipient of a drop seen on a corpse, chest or roll frame.
     local rec = FindRecord(itemId)
-    if not rec and KillIsRecent(lastKill) then
+    if not rec and lastKill and GetTime() - lastKill.at <= NEW_ITEM_SECONDS then
         -- This client never saw the loot window (another player is the master looter and
-        -- nobody shared it). An epic that binds on pickup, handed out right after a boss
-        -- kill, is a boss drop; trash loot and BoE items stay out.
+        -- nobody shared it). An epic handed out right after a boss kill is taken as a
+        -- boss drop; BoE items, gems and recipes stay out.
         local quality = select(3, GetItemInfo(itemId))
         if quality and quality >= 4 and not Ignored(itemId, link, false) then
             rec = Note(lastKill, itemId, link, qty)
