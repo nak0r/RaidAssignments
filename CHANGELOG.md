@@ -2,7 +2,9 @@
 
 All notable changes to RaidAssignments (WotLK 3.3.5a).
 
-## Unreleased
+## v0.9.18
+Adds the Loot Tracker (with raid sync) and the DKP system. Built on `0.9.17-synctest`.
+
 ### New
 - **Loot Tracker:** records the loot that drops from boss kills in raid instances, and who received each item. A drop is picked up from the loot window opened on a boss corpse (or a chest right after a kill), from group loot roll frames, and from "receives loot" chat lines, and counted once per kill. It works whether or not the Loot Changer is on, is local to your computer, is not synced, and records nothing in test mode. Keeps the newest 300 drops.
 - **Loot Tracker sync:** addon users in the same raid share their loot records (own channel, no change to the assignment sync). Kills are matched by boss, instance and an age-based timestamp, so differing computer clocks do not create duplicate kills; merging keeps the larger count and the larger number of copies each player received, so a repeated or late message changes nothing and bosses that drop several copies of one item stay correct. Only changed records are sent, after a random wait, and a client stays quiet when someone else already covered it. Joining, reloading or zooming in asks the raid for missed drops (`/ras loot sync` does it on demand). The **Share with raid** checkbox in the window (or `/ras loot share on|off`) switches sharing on or off; it is on by default and tracking itself keeps working when it is off; records you cleared are not taken back. Chat pairs such as "X won" + "X receives loot" are counted once per copy.

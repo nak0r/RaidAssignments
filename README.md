@@ -2,7 +2,7 @@
 
 Standalone raid assignment manager for Wrath of the Lich King clients (Interface 30300). Pick who handles each raid cooldown or role from your current raid, sync assignments across raid leaders/assistants, and announce the result to raid chat in one click. It only works in raid groups: outside a raid (solo or in a party) the window shows only the **Join a raid to use RaidAssignments** banner and the **Options** button; every other control is hidden. Test mode, Debug, Log and Peers stay reachable from **Options**, and the widget and minimap button (see [Widget & minimap button](#widget--minimap-button)) still work.
 
-**Current build:** `0.9.17-synctest` (built on `0.9.16-widgettest-default`): sync fixes (syncs handled during combat) and popout buttons for Post, Pug Tools, MS Changes and Only Flasks; see the [CHANGELOG](CHANGELOG.md).
+**Current build:** `0.9.18` (built on `0.9.17-synctest`): the Loot Tracker with raid sync and the DKP system (QDKP compatible); see the [CHANGELOG](CHANGELOG.md).
 
 ## Table of Contents
 - [Install](#install)
